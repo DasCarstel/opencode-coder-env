@@ -99,6 +99,14 @@ if [[ -z "$ACTIVE" ]]; then
   exit 1
 fi
 echo "→ SOT $SOT_PATH: active=$ACTIVE"
+# Erwartetes Zielkonto überschreibbar: switch-account.sh schreibt die SOT erst
+# NACH erfolgreicher Verifikation. Ohne Override würde der Check hier noch das
+# ALTE Konto lesen und die Container per --fix genau dorthin zurückheilen —
+# der Wechsel wäre scheinbar grün, aber nie angekommen (Fehler 2026-11-30).
+if [[ -n "${OC_EXPECT_ACCOUNT:-}" && "$OC_EXPECT_ACCOUNT" != "$ACTIVE" ]]; then
+  echo "→ Zielkonto-Override aktiv: erwartet $OC_EXPECT_ACCOUNT (SOT noch $ACTIVE)"
+  ACTIVE="$OC_EXPECT_ACCOUNT"
+fi
 
 # --- 1) OpenBao: Key des aktiven Kontos lesen (nur lesend) -------------------
 if [[ ! -r "$OPENBAO_TOKEN_FILE" ]]; then

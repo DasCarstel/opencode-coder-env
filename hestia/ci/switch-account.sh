@@ -180,7 +180,7 @@ fi
 # ENV-Variable OPENCODE_API_KEY — dann wirkt dieser Wechsel nicht (Fehler vom
 # 2026-10-13). check-oc-credentials.sh schlägt in dem Fall fehl; mit --fix wird
 # zusätzlich der Key in Service-Env und .bashrc nachgezogen.
-if bash "$(dirname "$0")/check-oc-credentials.sh" --fix; then
+if OC_EXPECT_ACCOUNT="$ACCOUNT" bash "$(dirname "$0")/check-oc-credentials.sh" --fix; then
   echo "✓ Wechsel verifiziert: OpenCode nutzt $ACCOUNT"
 else
   echo "✗ Verifikation fehlgeschlagen — gespeicherter Go-Account oder Key nicht angekommen?" >&2
