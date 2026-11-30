@@ -86,6 +86,8 @@ def _fake_catalog():
     # Live-Varianten je Modell-Ref (P4): fehlt der Eintrag, verhält sich
     # usable() wie vor der Umstellung ((True, "") — keine Varianten-Info).
     def usable(ref):
+        if BEHAVIOUR.get("catalog_unknown"):
+            return (False, f"Modell {ref} nicht im Katalog")
         if ref not in LIVE_VARIANTS:
             return (True, "")
         return (True, {"variants": list(LIVE_VARIANTS[ref]), "name": ref})
@@ -223,6 +225,18 @@ ovr = [c for c in CALLS["put_files"] if OVERRIDES in c["paths"]]
 check("kein Overrides-Commit", not ovr, str([c["paths"] for c in CALLS["put_files"]]))
 check("kein Rollout", not CALLS["dispatch"])
 check("Fehlerserie zurückgesetzt", all(v == 0 for v in res["swaps"].values()) if res["swaps"] else True)
+
+print("\n[6b] Katalog transient leer → kein Ausfallurteil, keine Quarantäne")
+fo = reset(probe_results=["succeeded", "succeeded", "succeeded"])
+BEHAVIOUR["catalog_unknown"] = True
+res = fo.run_probes(apply_backup=True)
+check("kein Ausfallurteil", all("transient" in v for v in res["swaps"].values()), str(res["swaps"]))
+check("keine Quarantäne",
+      not any(t.get("quarantineUntil") for t in res["health"]["tiers"].values()),
+      str(res["health"]["tiers"]))
+check("kein Rollout", not CALLS["dispatch"], str(CALLS["dispatch"]))
+check("kein Modell als ausgefallen", all(t.get("ok") is not False
+      for t in res["health"]["tiers"].values()), str(res["health"]["tiers"]))
 
 # ── Ereignisgesteuerter Ausfallschutz (Plan S-1, kein Netz) ─────────────────
 def _failed_event(err_type, retry=None, status=None, ses="ses_a"):

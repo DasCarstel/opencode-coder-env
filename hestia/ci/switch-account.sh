@@ -100,6 +100,29 @@ if [[ -z "$KEY" ]]; then
 fi
 echo "→ Key gelesen (${#KEY} Zeichen, wird nicht ausgegeben)"
 
+# --- 2b) Zielkonto vorab prüfen -----------------------------------------------
+# Nicht erst alle Container umstellen, wenn der Key selbst nicht nutzbar ist
+# (429 Monatslimit, 403 kein Abo). Sonst wäre der Lauf grün, die SOT stünde auf
+# dem neuen Konto und alle Container liefen auf einem gesperrten Key — genau
+# das Symptom vom 2026-11-30. Ein fehlgeschlagener Wechsel ist billiger als ein
+# grüner Lauf mit gesperrtem Konto.
+PROBE_CODE="$(curl -s -o /tmp/ocgo_switch_probe.json -w '%{http_code}' -m 20 \
+  -X POST -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $KEY" \
+  -H 'x-opencode-session: hestia-switch' \
+  -H 'User-Agent: Mozilla/5.0' \
+  -d '{"model":"mimo-v2.6-flash","messages":[{"role":"user","content":"hi"}],"max_tokens":1}' \
+  'https://opencode.ai/zen/go/v1/chat/completions')"
+case "$PROBE_CODE" in
+  200) echo "→ Zielkonto $ACCOUNT antwortet (HTTP 200)" ;;
+  429) echo "✗ Zielkonto $ACCOUNT ist limitiert (HTTP 429) — Wechsel abgebrochen, SOT bleibt unverändert" >&2
+       rm -f /tmp/ocgo_switch_probe.json; exit 1 ;;
+  403) echo "✗ Zielkonto $ACCOUNT hat kein aktives Abo (HTTP 403) — Wechsel abgebrochen, SOT bleibt unverändert" >&2
+       rm -f /tmp/ocgo_switch_probe.json; exit 1 ;;
+  *)   echo "⚠ Zielkonto-Probe HTTP ${PROBE_CODE:-?} — Wechsel wird trotzdem versucht" ;;
+esac
+rm -f /tmp/ocgo_switch_probe.json
+
 # --- 3) Container ermitteln und umstellen --------------------------------------
 # Kein OpenBao-Schreibzugriff: die SOT (.opencode/hestia-accounts.jsonc) hat das
 # Feld "active" bereits atomar auf ACCOUNT gesetzt. Dieses Skript verteilt nur

@@ -762,7 +762,22 @@ def probe(model_ref: str, variant: str = "", timeout: int = 0) -> dict:
         return {"ok": False, "detail": "kein Modell konfiguriert"}
     ok, info = catalog.usable(model_ref)
     if not ok:
-        return {"ok": False, "detail": f"{info} (nicht im Katalog → sofortiger Ausfall)"}
+        # Direkt nach einem OpenCode-Service-Neustart (z. B. beim Kontowechsel)
+        # liefert /api/model kurzzeitig keinen Provider — der Katalog wird
+        # asynchron geladen. Einmal erzwungen nachladen, bevor daraus ein
+        # "Modell ausgefallen" wird. Vorfall 2026-11-30: alle drei Tiers
+        # gleichzeitig "nicht im Katalog", 60 s später alle gesund — der Lauf
+        # hatte daraus 6 h Quarantäne und "alles ausgefallen" gemacht.
+        try:
+            catalog.fetch_models(force=True)  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001 — Katalog-Modul im Test hat die Funktion nicht
+            pass
+        ok, info = catalog.usable(model_ref)
+    if not ok:
+        # Kein Ausfallurteil: fehlender Katalogeintrag ist ein Beobachtungs-,
+        # kein Modellfehler. run_probes lässt den Gesundheitszustand unberührt.
+        return {"ok": False, "unknown": True,
+                "detail": f"{info} (nicht im Katalog → kein Ausfallurteil)"}
     sstatus, sres = suggest._req("POST", f"{suggest.OC_SERVER_URL}/api/session",
                                  {"location": {"directory": suggest.OC_SUGGEST_DIR},
                                   "title": "Hestia Ausfall-Probe"})
@@ -820,6 +835,12 @@ def run_probes(apply_backup: bool = False) -> dict:
         res = probe(ref, var, timeout=ptimeout)
         label_cur = ref + (f"#{var}" if var else "")
         results[tier] = {"model": label_cur, **res}
+        if res.get("unknown"):
+            # Katalog transient nicht verfügbar (z. B. direkt nach einem
+            # Service-Neustart): weder Fehlerserie noch Quarantäne noch Swap.
+            swaps[tier] = ("übersprungen — Modellkatalog transient nicht verfügbar "
+                           "(kein Ausfallurteil)")
+            continue
         # Quelle der Wahrheit: persistierte Serie im Health-File (überlebt
         # Neustarts) — STATE["fails"] dient nur als RAM-Cache fürs Panel.
         fails = 0 if res["ok"] else (
