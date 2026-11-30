@@ -325,7 +325,12 @@ accounts.py → switch_account()
 
 Der CI-Run verifiziert den Wechsel **vor dem `active`-Wechsel zum Zielkonto** über den
 Mini-Modellaufruf am Ende von `switch-account.sh` (inklusive `--fix`-Selbstheilung
-gegen gespeicherte opencode.db-Credentials). Erst nach erfolgreicher CI-Verifikation
+gegen gespeicherte opencode.db-Credentials). Der Check bekommt das Zielkonto per
+`OC_EXPECT_ACCOUNT` aus dem Workflow-Input — **nicht** aus der SOT, die in diesem
+Moment noch das alte Konto enthält. Ohne diesen Override heilte `--fix` die Container
+sonst auf das alte Konto zurück, der Lauf war grün und SOT/Container liefen dauerhaft
+auseinander (Vorfall 2026-11-30: SOT `default1`, Container `default3` mit HTTP 429).
+Erst nach erfolgreicher CI-Verifikation
 setzt das Panel `active`/`lastSwitch` und schreibt die SOT; bei Fehlschlag bleibt der
 bisherige Account aktiv (Event `switch-error` mit Run-Link), und der Fehlversuch löst
 **keinen** Cooldown aus — manuelle Wechsel dürfen sofort wiederholt werden. Nur die
