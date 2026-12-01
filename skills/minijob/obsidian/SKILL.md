@@ -8,7 +8,7 @@ license: MIT
 
 ## Vault
 
-- Server: `https://opencloud.mueller-nas.de` (oCIS 7.2.4)
+- Server: `https://opencloud.mueller-nas.de` (oCIS 9.1.1)
 - Space: **MuellerConnect** (project)
 - `space_id`:
   `8da8246b-f611-47ef-a8c7-492c9da42ec6$fb65ae72-f4ab-4ffb-bb05-105079f7f936`

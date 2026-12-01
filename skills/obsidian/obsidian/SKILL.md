@@ -8,7 +8,7 @@ license: MIT
 
 ## Vault
 
-- Server: `https://opencloud.mueller-nas.de` (oCIS 7.2.4)
+- Server: `https://opencloud.mueller-nas.de` (oCIS 9.1.1)
 - Space: **Obsidian** (mountpoint)
 - `space_id`:
   `a0ca6a90-a365-4782-871e-d44447bbc668$a0ca6a90-a365-4782-871e-d44447bbc668!8da8246b-f611-47ef-a8c7-492c9da42ec6:f9768933-2aea-4be1-8c7d-a8503720ff8f:96000317-21eb-4d83-a194-eb4be145af45`
