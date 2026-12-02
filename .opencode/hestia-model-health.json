@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-02T18:54:24Z",
+  "updatedAt": "2026-12-02T18:54:29Z",
   "tiers": {
     "fast": {
       "model": "opencode-go/deepseek-v4.1-flash",
@@ -9,7 +9,7 @@
       "primaryVariant": "",
       "paidReason": "other",
       "swappedAt": "2026-11-13T18:53:59Z",
-      "lastFailAt": "2026-12-02T18:54:24Z",
+      "lastFailAt": "2026-12-02T18:54:29Z",
       "lastFailureKind": "outage",
       "quarantineUntil": ""
     },
@@ -21,7 +21,7 @@
       "primaryVariant": "",
       "paidReason": "other",
       "swappedAt": "2026-11-13T18:54:02Z",
-      "lastFailAt": "2026-12-02T18:54:24Z",
+      "lastFailAt": "2026-12-02T18:54:29Z",
       "lastFailureKind": "outage",
       "quarantineUntil": ""
     },
@@ -34,7 +34,7 @@
       "primaryVariant": "high",
       "paidReason": "other",
       "swappedAt": "2026-11-09T18:51:03Z",
-      "lastFailAt": "2026-12-02T18:54:24Z",
+      "lastFailAt": "2026-12-02T18:54:29Z",
       "lastFailureKind": "outage",
       "quarantineUntil": ""
     }
@@ -47,9 +47,9 @@
     },
     "opencode-go/glm-5.3-flash": {
       "model": "opencode-go/glm-5.3-flash",
-      "failStreak": 3,
+      "failStreak": 4,
       "quarantineUntil": "",
-      "lastFailAt": "2026-12-02T18:54:24Z",
+      "lastFailAt": "2026-12-02T18:54:29Z",
       "lastFailureKind": "outage"
     },
     "opencode-go/glm-5.3#max": {
@@ -80,9 +80,9 @@
     },
     "opencode-go/deepseek-v4.1-flash": {
       "model": "opencode-go/deepseek-v4.1-flash",
-      "failStreak": 3,
+      "failStreak": 4,
       "quarantineUntil": "",
-      "lastFailAt": "2026-12-02T18:54:24Z",
+      "lastFailAt": "2026-12-02T18:54:29Z",
       "lastFailureKind": "outage"
     },
     "opencode-go/glm-5.3": {
@@ -95,10 +95,10 @@
     },
     "opencode-go/qwen3.8-max#xhigh": {
       "model": "opencode-go/qwen3.8-max#xhigh",
-      "failStreak": 3,
+      "failStreak": 4,
       "quarantineUntil": "",
       "lastOkAt": "2026-12-02T16:18:10Z",
-      "lastFailAt": "2026-12-02T18:54:24Z",
+      "lastFailAt": "2026-12-02T18:54:29Z",
       "lastFailureKind": "outage"
     },
     "opencode-go/glm-5.3#xhigh": {
