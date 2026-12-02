@@ -1,35 +1,30 @@
 {
-  "updatedAt": "2026-12-02T19:18:20Z",
+  "updatedAt": "2026-12-02T22:18:34Z",
   "tiers": {
     "fast": {
       "model": "opencode-go/deepseek-v4.1-flash",
-      "ok": false,
+      "ok": true,
       "failStreak": 0,
+      "lastOkAt": "2026-12-02T22:18:27Z",
       "primaryModel": "opencode/deepseek-v4.1-flash-free",
       "primaryVariant": "",
       "paidReason": "other",
-      "swappedAt": "2026-11-13T18:53:59Z",
-      "lastFailAt": "2026-12-02T18:54:29Z",
-      "lastFailureKind": "outage",
-      "quarantineUntil": ""
+      "swappedAt": "2026-11-13T18:53:59Z"
     },
     "medium": {
       "model": "opencode-go/glm-5.3-flash",
-      "ok": false,
+      "ok": true,
       "failStreak": 0,
+      "lastOkAt": "2026-12-02T22:18:28Z",
       "primaryModel": "opencode/glm-5.3-flash-free",
       "primaryVariant": "",
       "paidReason": "other",
-      "swappedAt": "2026-11-13T18:54:02Z",
-      "lastFailAt": "2026-12-02T18:54:29Z",
-      "lastFailureKind": "outage",
-      "quarantineUntil": ""
+      "swappedAt": "2026-11-13T18:54:02Z"
     },
     "heavy": {
       "model": "opencode-go/qwen3.8-max#xhigh",
       "ok": true,
       "failStreak": 0,
-      "lastOkAt": "2026-12-02T19:18:20Z",
       "primaryModel": "opencode-go/glm-5.3",
       "primaryVariant": "high",
       "paidReason": "other",
@@ -44,10 +39,9 @@
     },
     "opencode-go/glm-5.3-flash": {
       "model": "opencode-go/glm-5.3-flash",
-      "failStreak": 4,
+      "failStreak": 0,
       "quarantineUntil": "",
-      "lastFailAt": "2026-12-02T18:54:29Z",
-      "lastFailureKind": "outage"
+      "lastOkAt": "2026-12-02T22:18:28Z"
     },
     "opencode-go/glm-5.3#max": {
       "model": "opencode-go/glm-5.3#max",
@@ -77,10 +71,9 @@
     },
     "opencode-go/deepseek-v4.1-flash": {
       "model": "opencode-go/deepseek-v4.1-flash",
-      "failStreak": 4,
+      "failStreak": 0,
       "quarantineUntil": "",
-      "lastFailAt": "2026-12-02T18:54:29Z",
-      "lastFailureKind": "outage"
+      "lastOkAt": "2026-12-02T22:18:27Z"
     },
     "opencode-go/glm-5.3": {
       "model": "opencode-go/glm-5.3",
@@ -93,8 +86,7 @@
     "opencode-go/qwen3.8-max#xhigh": {
       "model": "opencode-go/qwen3.8-max#xhigh",
       "failStreak": 0,
-      "quarantineUntil": "",
-      "lastOkAt": "2026-12-02T19:18:20Z"
+      "quarantineUntil": ""
     },
     "opencode-go/glm-5.3#xhigh": {
       "model": "opencode-go/glm-5.3#xhigh",
