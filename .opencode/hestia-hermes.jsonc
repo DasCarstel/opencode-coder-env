@@ -9,16 +9,12 @@
   // MODELLREGEL unten (GLM 0,93 s) liess sich nicht reproduzieren.
   "primary": {
     "provider": "opencode-go",
-    "model": "beam-free"
+    "model": "beam-contributor"
   },
   "fallback": [
     {
       "provider": "opencode-go",
-      "model": "glm-5.3-flash"
-    },
-    {
-      "provider": "opencode",
-      "model": "deepseek-v4.1-flash-free"
+      "model": "deepseek-v4.1-flash"
     }
   ],
   "pool": {
@@ -42,12 +38,12 @@
       "enabled": true,
       "primary": {
         "provider": "opencode-go",
-        "model": "beam-free"
+        "model": "beam-contributor"
       },
       "fallback": [
         {
           "provider": "opencode-go",
-          "model": "glm-5.3-flash"
+          "model": "deepseek-v4.1-flash"
         },
         {
           "provider": "opencode-go",
@@ -79,8 +75,8 @@
       // 2026-10-23: stale 8 -> 12, agent.api_max_retries 1 -> 2. Bei 8 s + 1
       // Versuch endete ein gestallter Voice-Turn nach 10-15 s mit Stub statt
       // Antwort (errors.log 17:00:28).
-      "request_timeout_seconds": 15,
-      "stale_timeout_seconds": 12
+      "request_timeout_seconds": 60,
+      "stale_timeout_seconds": 30
     }
   },
   // WICHTIG: Die Liste muss ALLE MCP-Server fuer den api_server enthalten
