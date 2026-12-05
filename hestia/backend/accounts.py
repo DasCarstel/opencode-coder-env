@@ -226,8 +226,20 @@ def _min_for_window(name: str, min_remaining: float, min_by_window) -> float:
     return min_remaining
 
 
+def _within_for_window(name: str, within_hours: float, within_by_window) -> float:
+    """Vorlauf für ein Fenster: per-Window-Override vor globalem Wert."""
+    if isinstance(within_by_window, dict):
+        v = within_by_window.get(name)
+        if v is not None:
+            try:
+                return float(v)
+            except (TypeError, ValueError):
+                pass
+    return within_hours
+
+
 def _expiring(account: dict, windows, within_hours: float, min_remaining: float,
-              min_by_window=None):
+              min_by_window=None, within_by_window=None):
     """Fenster, das innerhalb von within_hours zurücksetzt und noch >= min_remaining % frei hat.
 
     Rückgabe: {"window": <name>, "hoursLeft": float, "free": float} oder None.
@@ -265,7 +277,9 @@ def _expiring(account: dict, windows, within_hours: float, min_remaining: float,
             dt = dt.replace(tzinfo=timezone.utc)
         hours = (dt - datetime.now(timezone.utc)).total_seconds() / 3600.0
         # Vergangene/ungültige Zeitpunkte und zu weit entfernte Resets ignorieren.
-        if not (0 <= hours <= within_hours):
+        # Per-Window-Override: z. B. Monatsfenster mit 72 h Vorlauf statt 24 h.
+        wh = _within_for_window(name, within_hours, within_by_window)
+        if not (0 <= hours <= wh):
             continue
         if best is None or hours < best["hoursLeft"]:
             best = {"window": name, "hoursLeft": hours, "free": free}
@@ -273,7 +287,7 @@ def _expiring(account: dict, windows, within_hours: float, min_remaining: float,
 
 
 def _drain_windows(account: dict, windows, within_hours: float, min_remaining: float,
-                   min_by_window=None) -> dict:
+                   min_by_window=None, within_by_window=None) -> dict:
     """Pro Fenster: wann wäre es leerfahrbar? (nur Anzeige, keine Policy)
 
     Liefert eine Map name -> Eintrag
@@ -314,7 +328,9 @@ def _drain_windows(account: dict, windows, within_hours: float, min_remaining: f
         # Fenster darf bei Grenze 0 nicht "scheduled" liefern, solange kein
         # Rest vorhanden ist — daher draining/scheduled nur bei free > 0.
         mw = _min_for_window(name, min_remaining, min_by_window)
-        if free > 0 and free >= mw and hours <= within_hours:
+        # Effektiver Vorlauf (per-Window-Override vor globalem Wert).
+        wh = _within_for_window(name, within_hours, within_by_window)
+        if free > 0 and free >= mw and hours <= wh:
             state = "draining"
         elif free > 0 and free >= mw:
             state = "scheduled"
@@ -322,13 +338,13 @@ def _drain_windows(account: dict, windows, within_hours: float, min_remaining: f
             state = "too_little_free"
         out[name] = {"state": state, "window": name, "free": free,
                      "minRemaining": mw, "resetsAt": iso,
-                     "startsAt": (dt - timedelta(hours=within_hours)).isoformat(),
-                     "hoursLeft": hours}
+                     "startsAt": (dt - timedelta(hours=wh)).isoformat(),
+                     "hoursLeft": hours, "withinHours": wh}
     return out
 
 
 def _drain_plan(account: dict, windows, within_hours: float, min_remaining: float,
-                min_by_window=None):
+                min_by_window=None, within_by_window=None):
     """Bester Eintrag aus _drain_windows (Anzeige in der Account-Karte).
 
     Signaturen/Rückgabe wie bisher: der Eintrag mit dem besten Zustand
@@ -343,7 +359,7 @@ def _drain_plan(account: dict, windows, within_hours: float, min_remaining: floa
     rank = {"draining": 0, "scheduled": 1, "too_little_free": 2}
     best = None
     for cand in _drain_windows(account, windows, within_hours, min_remaining,
-                               min_by_window).values():
+                               min_by_window, within_by_window).values():
         key = (rank[cand["state"]], cand["hoursLeft"])
         if best is None or key < best[0]:
             best = (key, cand)
@@ -373,6 +389,7 @@ def evaluate(cfg: dict, accounts: list) -> dict:
         within = float(exp.get("withinHours") or 24)
         min_rem = float(exp.get("minRemainingPercent") or 0)
         min_by = exp.get("minRemainingPercentByWindow") or None
+        within_by = exp.get("withinHoursByWindow") or None
         ewin = exp.get("windows") or ["weekly", "monthly"]
         # Hysterese: Ist das AKTIVE Konto selbst bald ablaufend (und hat dort noch
         # Guthaben), wird es bis zu seinem Reset abgearbeitet — genau das ist die
@@ -383,8 +400,10 @@ def evaluate(cfg: dict, accounts: list) -> dict:
         # 2026-10-18 zwischen default2 und default3, alle ~30 min).
         # Ein selbst gesperrtes aktives Konto (siehe _exhausted) bremst die
         # Regel bewusst nicht: es lässt sich ohnehin nicht abarbeiten.
-        if active is not None and _expiring(active, ewin, within, min_rem, min_by) is None:
-            soon = [(a, _expiring(a, ewin, within, min_rem, min_by)) for a in others]
+        if active is not None and _expiring(active, ewin, within, min_rem, min_by,
+                                            within_by) is None:
+            soon = [(a, _expiring(a, ewin, within, min_rem, min_by, within_by))
+                    for a in others]
             soon = [(a, e) for a, e in soon if e]
             if soon:
                 best_acc, best_exp = min(soon, key=lambda p: p[1]["hoursLeft"])
@@ -466,11 +485,13 @@ def refresh(force: bool = False) -> dict:
         within = float(exp.get("withinHours") or 24)
         min_rem = float(exp.get("minRemainingPercent") or 0)
         min_by = exp.get("minRemainingPercentByWindow") or None
+        within_by = exp.get("withinHoursByWindow") or None
         ewin = exp.get("windows") or ["weekly", "monthly"]
         for acc in results:
-            acc["expiring"] = _expiring(acc, ewin, within, min_rem, min_by)
-            acc["drain"] = _drain_plan(acc, ewin, within, min_rem, min_by)
-            acc["drainWindows"] = _drain_windows(acc, ewin, within, min_rem, min_by)
+            acc["expiring"] = _expiring(acc, ewin, within, min_rem, min_by, within_by)
+            acc["drain"] = _drain_plan(acc, ewin, within, min_rem, min_by, within_by)
+            acc["drainWindows"] = _drain_windows(acc, ewin, within, min_rem, min_by,
+                                                 within_by)
     else:
         for acc in results:
             acc["expiring"] = None

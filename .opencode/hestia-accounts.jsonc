@@ -30,6 +30,9 @@
     "expiring": {
       "enabled": true,
       "withinHours": 24,               // "bald" = Reset in <= X Stunden
+      "withinHoursByWindow": {         // überschreibt withinHours je Fenster
+        "monthly": 72                  // Monatsrest 3 Tage vor Reset leerfahren
+      },
       "windows": ["weekly", "monthly"], // welche Fenster zählen (NICHT rolling/5h)
       "minRemainingPercent": 5,         // nur bevorzugen, wenn MINDESTENS X % frei sind (kleinere Reste lohnen nicht)
       "minRemainingPercentByWindow": {  // überschreibt minRemainingPercent je Fenster

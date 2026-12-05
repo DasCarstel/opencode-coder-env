@@ -2571,6 +2571,10 @@ setInterval(loadSuggestStatus, 60000)
         Die Mindestgrenze kann je Fenster abweichen:
         {Object.entries(accStatus.policy.expiring.minRemainingPercentByWindow).map(([k, v]) => `${WIN_LABELS[k] || k} ≥ ${v} %`).join(', ')}.
       {/if}
+      {#if accStatus.policy.expiring.withinHoursByWindow}
+        · Vorlauf je Fenster:
+        {Object.entries(accStatus.policy.expiring.withinHoursByWindow).map(([k, v]) => `${WIN_LABELS[k] || k} ${v} h`).join(', ')}.
+      {/if}
       „leerfahrbar ab …" ist eine Berechtigung, keine Garantie — bei zwei gleichzeitig
       ablaufenden Abos greift die Hysterese und es wird ggf. nicht gewechselt.
       Bereits gesperrte Abos (ein Fenster bei 0 % frei) sind ausgenommen — die lassen sich nicht mehr leerverbrauchen.

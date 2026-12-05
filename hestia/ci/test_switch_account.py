@@ -507,6 +507,41 @@ wins_z = accounts._drain_windows(
 check("g7 free 0 + Override 0 -> weiterhin gesperrt (leeres dict)",
       wins_z == {}, str(wins_z))
 
+# (h) Per-Window-Override des Vorlaufs (Monatsrest 3 Tage vor Reset retten).
+#     Monatsfenster 2 % frei, Reset in 60 h: mit Override {"monthly": 72} liegt
+#     es im Vorlauffenster (60 <= 72), ohne Override ueberschreitet es 24 h.
+acc_h = acc("default1", 64.0, 38.0, monthly_free=2.0, monthly_reset_h=60.0)
+check("h1 _expiring mit Vorlauf-Override 72 -> monthly",
+      accounts._expiring(acc_h, ["weekly", "monthly"], 24, 5,
+                         {"monthly": 0}, {"monthly": 72})
+      and accounts._expiring(acc_h, ["weekly", "monthly"], 24, 5,
+                             {"monthly": 0}, {"monthly": 72})["window"] == "monthly",
+      str(accounts._expiring(acc_h, ["weekly", "monthly"], 24, 5,
+                             {"monthly": 0}, {"monthly": 72})))
+check("h2 _expiring ohne Override -> None (60 > 24)",
+      accounts._expiring(acc_h, ["weekly", "monthly"], 24, 5) is None,
+      str(accounts._expiring(acc_h, ["weekly", "monthly"], 24, 5)))
+check("h3 weekly bleibt bei 24 h -> None",
+      accounts._expiring(acc("default1", 64.0, 60.0), ["weekly", "monthly"],
+                         24, 5, {"monthly": 0}, {"monthly": 72}) is None,
+      str(accounts._expiring(acc("default1", 64.0, 60.0), ["weekly", "monthly"],
+                             24, 5, {"monthly": 0}, {"monthly": 72})))
+wins_h = accounts._drain_windows(acc_h, ["weekly", "monthly"], 24, 5,
+                                 {"monthly": 0}, {"monthly": 72})
+check("h4 _drain_windows: monthly draining, startsAt = Reset - 72 h",
+      wins_h.get("monthly", {}).get("state") == "draining"
+      and abs((datetime.fromisoformat(wins_h["monthly"]["resetsAt"])
+               - datetime.fromisoformat(wins_h["monthly"]["startsAt"]))
+              - timedelta(hours=72)) < timedelta(seconds=1),
+      str(wins_h.get("monthly")))
+check("h4b Eintrag enthaelt effektiven Vorlauf",
+      wins_h.get("monthly", {}).get("withinHours") == 72
+      and wins_h.get("weekly", {}).get("withinHours") == 24, str(wins_h))
+p = accounts._drain_plan(acc_h, ["weekly", "monthly"], 24, 5,
+                         {"monthly": 0}, {"monthly": 72})
+check("h5 _drain_plan waehlt monthly",
+      p and p["window"] == "monthly", str(p))
+
 print()
 print(f"FEHLGESCHLAGEN: {len(fails)}" + (f" -> {fails}" if fails else ""))
 shutil.rmtree(_TMP, ignore_errors=True)
