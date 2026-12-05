@@ -1206,6 +1206,14 @@ function fmtReset(iso) {
   return 'Reset ' + d.toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
 }
 
+// Wie fmtReset, aber ohne "Reset "-Prefix (für "Leer-Verbrauch ab …")
+function fmtWhen(iso) {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  return d.toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+}
+
 function fmtTime(ts) {
   if (!ts) return '—'
   const d = new Date(ts * 1000)
@@ -2557,6 +2565,10 @@ setInterval(loadSuggestStatus, 60000)
     <p class="muted" style="margin:6px 0 0">
       Ablauf-Bevorzugung aktiv: Ein Abo wird bevorzugt leergefahren, sobald ein Fenster in
       ≤ {accStatus.policy.expiring.withinHours} h zurücksetzt und noch ≥ {accStatus.policy.expiring.minRemainingPercent} % frei ist.
+      Jedes Fenster wird einzeln geprüft: Ein Abo kann schon über das Wochenfenster leerfahrbar sein,
+      während das Monatsfenster wegen zu kleinem Rest (&lt; {accStatus.policy.expiring.minRemainingPercent} %) ausscheidet.
+      „leerfahrbar ab …" ist eine Berechtigung, keine Garantie — bei zwei gleichzeitig
+      ablaufenden Abos greift die Hysterese und es wird ggf. nicht gewechselt.
       Bereits gesperrte Abos (ein Fenster bei 0 % frei) sind ausgenommen — die lassen sich nicht mehr leerverbrauchen.
     </p>
   {/if}
@@ -2585,6 +2597,15 @@ setInterval(loadSuggestStatus, 60000)
           {#if acc.expiring}
             <span class="badge expiry">⚡ {acc.isActive ? 'wird jetzt leergefahren' : 'bald fällig'} · Reset in {Math.round(acc.expiring.hoursLeft)} h ({WIN_LABELS[acc.expiring.window]})</span>
           {/if}
+          {#if acc.drain?.state === 'scheduled'}
+            <span class="badge warn">⏳ leerfahrbar ab {fmtWhen(acc.drain.startsAt)} ({WIN_LABELS[acc.drain.window]}, {Math.round(acc.drain.free)} % frei)</span>
+          {/if}
+          {#if acc.drain?.state === 'too_little_free'}
+            <span class="badge warn">⏳ nicht leerfahrbar: nur {Math.round(acc.drain.free)} % frei (&lt; {acc.drain.minRemaining} %) · frühestens nach Reset {fmtReset(acc.drain.resetsAt)}</span>
+          {/if}
+          {#if acc.drain?.state === 'blocked'}
+            <span class="badge err">gesperrt — nicht leerfahrbar</span>
+          {/if}
           {#if !acc.isActive && acc.ok}
             <button class="mini" onclick={() => runAccountsSwitch(acc.id)}
               disabled={accBusy || !!accStatus?.switchPending}
@@ -2595,6 +2616,7 @@ setInterval(loadSuggestStatus, 60000)
           {@const win = acc.windows?.[w]}
           {#if win}
             {@const fillPct = Math.max(0, Math.min(100, disp.barMetric === 'free' ? win.free : win.used))}
+            {@const dp = acc.drainWindows?.[w]}
             <div class="budgetBar" title={fmtReset(win.resetsAt)}>
               <span class="budgetName">{WIN_LABELS[w]}</span>
               <span class="budgetTrack">
@@ -2602,6 +2624,9 @@ setInterval(loadSuggestStatus, 60000)
               </span>
               <span class="muted">
                 {Math.round(win.used)} % verbraucht · {Math.round(win.free)} % frei
+                {#if dp?.state === 'scheduled'} · leerfahrbar ab {fmtWhen(dp.startsAt)}{/if}
+                {#if dp?.state === 'draining'} · jetzt leerfahrbar{/if}
+                {#if dp?.state === 'too_little_free'} · nicht leerfahrbar ({Math.round(dp.free)} % &lt; {dp.minRemaining} %){/if}
                 {#if win.status === 'rate-limited'}<span class="badge err">gesperrt</span>{/if}
                 {#if fmtReset(win.resetsAt)} · {fmtReset(win.resetsAt)}{/if}
               </span>

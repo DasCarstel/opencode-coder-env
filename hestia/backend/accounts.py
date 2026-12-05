@@ -33,7 +33,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import github_api
 import hjsonc
@@ -256,6 +256,76 @@ def _expiring(account: dict, windows, within_hours: float, min_remaining: float)
     return best
 
 
+def _drain_windows(account: dict, windows, within_hours: float, min_remaining: float) -> dict:
+    """Pro Fenster: wann wäre es leerfahrbar? (nur Anzeige, keine Policy)
+
+    Liefert eine Map name -> Eintrag
+      {"state", "window", "free", "minRemaining", "resetsAt", "startsAt",
+       "hoursLeft"}
+    mit state:
+      "draining"        Fenster qualifiziert jetzt (Reset <= withinHours, >= minRemaining % frei)
+      "scheduled"       qualifiziert, sobald startsAt (= Reset - withinHours) erreicht ist
+      "too_little_free" Rest < minRemaining % -> bis zum Reset gar nicht leerfahrbar
+
+    Nur Fenster mit gültigem, zukünftigem resetsAt tauchen auf. Bei gesperrtem
+    Konto (_exhausted) kommt einheitlich ein LEERES dict zurück: die
+    Fensterzeilen nutzen dann das bestehende "gesperrt"-Badge (siehe Frontend).
+    """
+    if _exhausted(account):
+        return {}
+    out = {}
+    for name in (windows or []):
+        w = (account.get("windows") or {}).get(name) or {}
+        iso = str(w.get("resetsAt") or "")
+        if not iso:
+            continue
+        try:
+            dt = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        hours = (dt - datetime.now(timezone.utc)).total_seconds() / 3600.0
+        if hours < 0:
+            continue
+        try:
+            free = float(w.get("free") or 0)
+        except (TypeError, ValueError):
+            continue
+        if free >= min_remaining and hours <= within_hours:
+            state = "draining"
+        elif free >= min_remaining:
+            state = "scheduled"
+        else:
+            state = "too_little_free"
+        out[name] = {"state": state, "window": name, "free": free,
+                     "minRemaining": min_remaining, "resetsAt": iso,
+                     "startsAt": (dt - timedelta(hours=within_hours)).isoformat(),
+                     "hoursLeft": hours}
+    return out
+
+
+def _drain_plan(account: dict, windows, within_hours: float, min_remaining: float):
+    """Bester Eintrag aus _drain_windows (Anzeige in der Account-Karte).
+
+    Signaturen/Rückgabe wie bisher: der Eintrag mit dem besten Zustand
+    (draining < scheduled < too_little_free) und dann frühestem Reset — oder
+    {"state": "blocked", ...} bei gesperrtem Konto (siehe _exhausted), None
+    ohne qualifiziertes Fenster.
+    """
+    if _exhausted(account):
+        return {"state": "blocked", "window": None, "free": None,
+                "minRemaining": min_remaining, "resetsAt": "", "startsAt": "",
+                "hoursLeft": None}
+    rank = {"draining": 0, "scheduled": 1, "too_little_free": 2}
+    best = None
+    for cand in _drain_windows(account, windows, within_hours, min_remaining).values():
+        key = (rank[cand["state"]], cand["hoursLeft"])
+        if best is None or key < best[0]:
+            best = (key, cand)
+    return best[1] if best else None
+
+
 def evaluate(cfg: dict, accounts: list) -> dict:
     """Reine Funktion: Wechsel-Empfehlung aus Config + aktuellem Zustand.
 
@@ -373,9 +443,13 @@ def refresh(force: bool = False) -> dict:
         ewin = exp.get("windows") or ["weekly", "monthly"]
         for acc in results:
             acc["expiring"] = _expiring(acc, ewin, within, min_rem)
+            acc["drain"] = _drain_plan(acc, ewin, within, min_rem)
+            acc["drainWindows"] = _drain_windows(acc, ewin, within, min_rem)
     else:
         for acc in results:
             acc["expiring"] = None
+            acc["drain"] = None
+            acc["drainWindows"] = None
     rec = evaluate(cfg, results)
     with LOCK:
         STATE["ok"] = not cfg.get("_error") and all(a["ok"] for a in results) if results else False

@@ -31,7 +31,7 @@
       "enabled": true,
       "withinHours": 24,               // "bald" = Reset in <= X Stunden
       "windows": ["weekly", "monthly"], // welche Fenster zählen (NICHT rolling/5h)
-      "minRemainingPercent": 5          // nur bevorzugen, wenn noch X % frei sind
+      "minRemainingPercent": 5          // nur bevorzugen, wenn MINDESTENS X % frei sind (kleinere Reste lohnen nicht)
     }
   },
   "providers": {

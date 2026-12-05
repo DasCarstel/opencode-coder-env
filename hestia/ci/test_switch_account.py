@@ -401,6 +401,74 @@ r = eval_cfg("default1", [acc("default1", 0.0, 1, weekly_status="rate-limited"),
 check("d7 erschoepft: gesperrtes Ziel uebersprungen",
       r.get("target") == "default3", str(r))
 
+print("== 12) Leer-Verbrauch-Zeitfenster (_drain_plan) ==")
+# Anzeige-Funktion: zeigt das Panel AB WANN ein Abo bevorzugt leergefahren
+# wird bzw. warum es NICHT leergefahren wird (too little free / gesperrt).
+# weekly_reset_h=-1 legt das Wochenfenster in die Vergangenheit -> es wird
+# uebersprungen, damit gezielt das Monatsfenster geprueft werden kann.
+
+# (a) Go1-Analogie: Monatsfenster nur noch 2 % frei, Reset in 300 h, Mindest-
+#     Rest 5 % -> bis zum Reset gar nicht leerfahrbar, aber Reset-Zeitpunkt
+#     bleibt sichtbar.
+g1 = acc("default1", 90, -1.0, monthly_free=2.0, monthly_reset_h=300.0)
+p = accounts._drain_plan(g1, ["weekly", "monthly"], 24, 5)
+check("a1 zu wenig Rest -> too_little_free",
+      p and p["state"] == "too_little_free", str(p))
+check("a2 Monatsfenster gewaehlt", p and p["window"] == "monthly", str(p))
+check("a3 resetsAt gesetzt", p and bool(p.get("resetsAt")), str(p))
+
+# (b) 40 % frei, Reset in 100 h -> geplant, Start = Reset - 24 h.
+acc_b = acc("default1", 90, -1.0, monthly_free=40.0, monthly_reset_h=100.0)
+p = accounts._drain_plan(acc_b, ["weekly", "monthly"], 24, 5)
+check("b1 geplant -> scheduled", p and p["state"] == "scheduled", str(p))
+check("b2 Monatsfenster gewaehlt", p and p["window"] == "monthly", str(p))
+from datetime import datetime, timedelta
+_starts = datetime.fromisoformat(p["startsAt"])
+_resets = datetime.fromisoformat(p["resetsAt"])
+check("b3 startsAt = Reset - 24 h",
+      _resets - _starts == timedelta(hours=24), str(p))
+
+# (c) 40 % frei, Reset in 10 h -> wird jetzt leergefahren.
+p = accounts._drain_plan(acc("default1", 90, -1.0, monthly_free=40.0,
+                             monthly_reset_h=10.0),
+                         ["weekly", "monthly"], 24, 5)
+check("c1 innerhalb des Fensters -> draining",
+      p and p["state"] == "draining", str(p))
+
+# (d) Monatsfenster rate-limited -> gesperrt (kein Leerfahren moeglich).
+p = accounts._drain_plan(acc("default1", 90, 10, monthly_free=0.0,
+                             monthly_status="rate-limited"),
+                         ["weekly", "monthly"], 24, 5)
+check("d1 rate-limited -> blocked", p and p["state"] == "blocked", str(p))
+
+# (e) Konto mit 0 % frei (erschoepft, aber nicht rate-limited) ebenfalls blocked.
+p = accounts._drain_plan(acc("default1", 0.0, 10, monthly_free=40.0),
+                         ["weekly", "monthly"], 24, 5)
+check("e1 erschoepftes Konto -> blocked statt scheduled",
+      p and p["state"] == "blocked", str(p))
+
+# (f) _drain_windows: Pro-Fenster-Ansicht (Go1-Live-Szenario 2026-12-05).
+#     Das Wochenfenster ist leerfahrbar (64 % frei, Reset in 38 h -> Start nach
+#     38-24 = 14 h), das Monatsfenster mit nur 2 % Rest ist es nicht — die
+#     UI muss beide Eintraege einzeln zeigen koennen.
+go1 = acc("default1", 64.0, 38.0, monthly_free=2.0, monthly_reset_h=124.0)
+wins = accounts._drain_windows(go1, ["weekly", "monthly"], 24, 5)
+check("f1 beide Fenster geliefert",
+      sorted(wins.keys()) == ["monthly", "weekly"], str(sorted(wins.keys())))
+check("f2 Wochenfenster scheduled",
+      wins.get("weekly", {}).get("state") == "scheduled", str(wins.get("weekly")))
+check("f3 Monatsfenster too_little_free",
+      wins.get("monthly", {}).get("state") == "too_little_free", str(wins.get("monthly")))
+# _drain_plan bleibt der beste Eintrag: scheduled schlaegt too_little_free.
+p = accounts._drain_plan(go1, ["weekly", "monthly"], 24, 5)
+check("f4 bestes Fenster = scheduled/weekly",
+      p and p["state"] == "scheduled" and p["window"] == "weekly", str(p))
+# Gesperrtes Konto: einheitlich leeres dict (UI nutzt das "gesperrt"-Badge).
+wins = accounts._drain_windows(
+    acc("default1", 90, 10, monthly_free=0.0, monthly_status="rate-limited"),
+    ["weekly", "monthly"], 24, 5)
+check("f5 gesperrt -> leeres dict", wins == {}, str(wins))
+
 print()
 print(f"FEHLGESCHLAGEN: {len(fails)}" + (f" -> {fails}" if fails else ""))
 shutil.rmtree(_TMP, ignore_errors=True)
