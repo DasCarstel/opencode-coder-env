@@ -2567,6 +2567,10 @@ setInterval(loadSuggestStatus, 60000)
       ≤ {accStatus.policy.expiring.withinHours} h zurücksetzt und noch ≥ {accStatus.policy.expiring.minRemainingPercent} % frei ist.
       Jedes Fenster wird einzeln geprüft: Ein Abo kann schon über das Wochenfenster leerfahrbar sein,
       während das Monatsfenster wegen zu kleinem Rest (&lt; {accStatus.policy.expiring.minRemainingPercent} %) ausscheidet.
+      {#if accStatus.policy.expiring.minRemainingPercentByWindow}
+        Die Mindestgrenze kann je Fenster abweichen:
+        {Object.entries(accStatus.policy.expiring.minRemainingPercentByWindow).map(([k, v]) => `${WIN_LABELS[k] || k} ≥ ${v} %`).join(', ')}.
+      {/if}
       „leerfahrbar ab …" ist eine Berechtigung, keine Garantie — bei zwei gleichzeitig
       ablaufenden Abos greift die Hysterese und es wird ggf. nicht gewechselt.
       Bereits gesperrte Abos (ein Fenster bei 0 % frei) sind ausgenommen — die lassen sich nicht mehr leerverbrauchen.

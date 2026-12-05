@@ -469,6 +469,44 @@ wins = accounts._drain_windows(
     ["weekly", "monthly"], 24, 5)
 check("f5 gesperrt -> leeres dict", wins == {}, str(wins))
 
+# (g) Per-Window-Override der Mindestgrenze (Monatsrest immer retten, Grenze 0).
+#     Monatsfenster nur 2 % frei, Reset in 20 h: mit Override {"monthly": 0}
+#     ist es sofort leerfahrbar, ohne Override bleibt es unter der 5 %-Grenze.
+acc_g = acc("default1", 90, -1.0, monthly_free=2.0, monthly_reset_h=20.0)
+check("g1 _expiring mit Override 0 -> monthly",
+      accounts._expiring(acc_g, ["weekly", "monthly"], 24, 5,
+                         {"monthly": 0})
+      and accounts._expiring(acc_g, ["weekly", "monthly"], 24, 5,
+                             {"monthly": 0})["window"] == "monthly",
+      str(accounts._expiring(acc_g, ["weekly", "monthly"], 24, 5, {"monthly": 0})))
+check("g2 _expiring ohne Override -> None (2 < 5)",
+      accounts._expiring(acc_g, ["weekly", "monthly"], 24, 5) is None,
+      str(accounts._expiring(acc_g, ["weekly", "monthly"], 24, 5)))
+check("g3 weekly mit Override bleibt bei 5 -> None",
+      accounts._expiring(acc("default1", 2.0, 20.0), ["weekly", "monthly"], 24, 5,
+                         {"monthly": 0}) is None,
+      str(accounts._expiring(acc("default1", 2.0, 20.0), ["weekly", "monthly"],
+                             24, 5, {"monthly": 0})))
+acc_w = acc("default1", 64.0, 38.0, monthly_free=2.0, monthly_reset_h=20.0)
+wins_g = accounts._drain_windows(acc_w, ["weekly", "monthly"], 24, 5, {"monthly": 0})
+check("g4 _drain_windows: monthly draining, effektive Grenze 0",
+      wins_g.get("monthly", {}).get("state") == "draining"
+      and wins_g["monthly"]["minRemaining"] == 0, str(wins_g.get("monthly")))
+check("g5 _drain_windows: weekly minRemaining bleibt 5",
+      wins_g.get("weekly", {}).get("minRemaining") == 5, str(wins_g.get("weekly")))
+p = accounts._drain_plan(acc_w, ["weekly", "monthly"], 24, 5, {"monthly": 0})
+check("g6 _drain_plan waehlt monthly statt weekly",
+      p and p["state"] == "draining" and p["window"] == "monthly", str(p))
+# Grenze 0 und free == 0: _exhausted greift zuerst (irgendein Fenster 0 % frei
+# -> Konto gesperrt), deshalb bleibt es beim leeren dict — auch mit Override.
+# Der zusätzliche free > 0-Guard in _drain_windows verhindert "scheduled" bei
+# Grenze 0 defensiv für den Fall, dass sich die Erschöpft-Prüfung ändert.
+wins_z = accounts._drain_windows(
+    acc("default1", 90, 10, monthly_free=0.0, monthly_reset_h=20.0),
+    ["weekly", "monthly"], 24, 5, {"monthly": 0})
+check("g7 free 0 + Override 0 -> weiterhin gesperrt (leeres dict)",
+      wins_z == {}, str(wins_z))
+
 print()
 print(f"FEHLGESCHLAGEN: {len(fails)}" + (f" -> {fails}" if fails else ""))
 shutil.rmtree(_TMP, ignore_errors=True)
