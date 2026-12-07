@@ -1,40 +1,40 @@
 {
-  "updatedAt": "2026-12-07T18:56:46Z",
+  "updatedAt": "2026-12-07T18:56:53Z",
   "tiers": {
     "fast": {
       "model": "opencode-go/deepseek-v4.1-flash",
       "ok": false,
-      "failStreak": 1,
+      "failStreak": 0,
       "primaryModel": "opencode/deepseek-v4.1-flash-free",
       "primaryVariant": "",
       "paidReason": "other",
       "swappedAt": "2026-11-13T18:53:59Z",
-      "lastFailAt": "2026-12-07T18:56:46Z",
+      "lastFailAt": "2026-12-07T18:56:53Z",
       "lastFailureKind": "outage",
       "quarantineUntil": ""
     },
     "medium": {
       "model": "opencode-go/glm-5.3-flash",
       "ok": false,
-      "failStreak": 1,
+      "failStreak": 0,
       "primaryModel": "opencode/glm-5.3-flash-free",
       "primaryVariant": "",
       "paidReason": "other",
       "swappedAt": "2026-11-13T18:54:02Z",
-      "lastFailAt": "2026-12-07T18:56:46Z",
+      "lastFailAt": "2026-12-07T18:56:53Z",
       "lastFailureKind": "outage",
       "quarantineUntil": ""
     },
     "heavy": {
       "model": "opencode-go/qwen3.8-max#xhigh",
       "ok": false,
-      "failStreak": 1,
+      "failStreak": 0,
       "lastOkAt": "2026-12-07T18:05:56Z",
       "primaryModel": "opencode-go/glm-5.3",
       "primaryVariant": "high",
       "paidReason": "other",
       "swappedAt": "2026-11-09T18:51:03Z",
-      "lastFailAt": "2026-12-07T18:56:46Z",
+      "lastFailAt": "2026-12-07T18:56:53Z",
       "lastFailureKind": "outage",
       "quarantineUntil": ""
     }
@@ -47,9 +47,9 @@
     },
     "opencode-go/glm-5.3-flash": {
       "model": "opencode-go/glm-5.3-flash",
-      "failStreak": 1,
+      "failStreak": 2,
       "quarantineUntil": "",
-      "lastFailAt": "2026-12-07T18:56:46Z",
+      "lastFailAt": "2026-12-07T18:56:53Z",
       "lastFailureKind": "outage"
     },
     "opencode-go/glm-5.3#max": {
@@ -80,9 +80,9 @@
     },
     "opencode-go/deepseek-v4.1-flash": {
       "model": "opencode-go/deepseek-v4.1-flash",
-      "failStreak": 1,
+      "failStreak": 2,
       "quarantineUntil": "",
-      "lastFailAt": "2026-12-07T18:56:46Z",
+      "lastFailAt": "2026-12-07T18:56:53Z",
       "lastFailureKind": "outage"
     },
     "opencode-go/glm-5.3": {
@@ -95,10 +95,10 @@
     },
     "opencode-go/qwen3.8-max#xhigh": {
       "model": "opencode-go/qwen3.8-max#xhigh",
-      "failStreak": 1,
+      "failStreak": 2,
       "quarantineUntil": "",
       "lastOkAt": "2026-12-07T18:05:56Z",
-      "lastFailAt": "2026-12-07T18:56:46Z",
+      "lastFailAt": "2026-12-07T18:56:53Z",
       "lastFailureKind": "outage"
     },
     "opencode-go/glm-5.3#xhigh": {
