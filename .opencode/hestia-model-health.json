@@ -1,33 +1,42 @@
 {
-  "updatedAt": "2026-12-07T18:05:56Z",
+  "updatedAt": "2026-12-07T18:56:46Z",
   "tiers": {
     "fast": {
       "model": "opencode-go/deepseek-v4.1-flash",
-      "ok": true,
-      "failStreak": 0,
+      "ok": false,
+      "failStreak": 1,
       "primaryModel": "opencode/deepseek-v4.1-flash-free",
       "primaryVariant": "",
       "paidReason": "other",
-      "swappedAt": "2026-11-13T18:53:59Z"
+      "swappedAt": "2026-11-13T18:53:59Z",
+      "lastFailAt": "2026-12-07T18:56:46Z",
+      "lastFailureKind": "outage",
+      "quarantineUntil": ""
     },
     "medium": {
       "model": "opencode-go/glm-5.3-flash",
-      "ok": true,
-      "failStreak": 0,
+      "ok": false,
+      "failStreak": 1,
       "primaryModel": "opencode/glm-5.3-flash-free",
       "primaryVariant": "",
       "paidReason": "other",
-      "swappedAt": "2026-11-13T18:54:02Z"
+      "swappedAt": "2026-11-13T18:54:02Z",
+      "lastFailAt": "2026-12-07T18:56:46Z",
+      "lastFailureKind": "outage",
+      "quarantineUntil": ""
     },
     "heavy": {
       "model": "opencode-go/qwen3.8-max#xhigh",
-      "ok": true,
-      "failStreak": 0,
+      "ok": false,
+      "failStreak": 1,
       "lastOkAt": "2026-12-07T18:05:56Z",
       "primaryModel": "opencode-go/glm-5.3",
       "primaryVariant": "high",
       "paidReason": "other",
-      "swappedAt": "2026-11-09T18:51:03Z"
+      "swappedAt": "2026-11-09T18:51:03Z",
+      "lastFailAt": "2026-12-07T18:56:46Z",
+      "lastFailureKind": "outage",
+      "quarantineUntil": ""
     }
   },
   "models": {
@@ -38,8 +47,10 @@
     },
     "opencode-go/glm-5.3-flash": {
       "model": "opencode-go/glm-5.3-flash",
-      "failStreak": 0,
-      "quarantineUntil": ""
+      "failStreak": 1,
+      "quarantineUntil": "",
+      "lastFailAt": "2026-12-07T18:56:46Z",
+      "lastFailureKind": "outage"
     },
     "opencode-go/glm-5.3#max": {
       "model": "opencode-go/glm-5.3#max",
@@ -69,8 +80,10 @@
     },
     "opencode-go/deepseek-v4.1-flash": {
       "model": "opencode-go/deepseek-v4.1-flash",
-      "failStreak": 0,
-      "quarantineUntil": ""
+      "failStreak": 1,
+      "quarantineUntil": "",
+      "lastFailAt": "2026-12-07T18:56:46Z",
+      "lastFailureKind": "outage"
     },
     "opencode-go/glm-5.3": {
       "model": "opencode-go/glm-5.3",
@@ -82,9 +95,11 @@
     },
     "opencode-go/qwen3.8-max#xhigh": {
       "model": "opencode-go/qwen3.8-max#xhigh",
-      "failStreak": 0,
+      "failStreak": 1,
       "quarantineUntil": "",
-      "lastOkAt": "2026-12-07T18:05:56Z"
+      "lastOkAt": "2026-12-07T18:05:56Z",
+      "lastFailAt": "2026-12-07T18:56:46Z",
+      "lastFailureKind": "outage"
     },
     "opencode-go/glm-5.3#xhigh": {
       "model": "opencode-go/glm-5.3#xhigh",
