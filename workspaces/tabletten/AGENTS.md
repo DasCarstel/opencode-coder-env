@@ -14,14 +14,20 @@ Dateizugriff. Der Skill liegt in `skills/tabletten/` und wird ausschließlich
 Spaces (auch Server Management) ist er bewusst nicht sichtbar.
 
 ## MCP-Server
-Session-lokal in `opencode.json` festgelegt:
+Session-lokal in `opencode.json` festgelegt — bewusst nur zwei:
 
-- **ocis** – privater Obsidian-Vault (`OCIS_PRIVATE_USER`/`_TOKEN`), das ist der
-  einzige Zugriff, den dieser Space wirklich braucht
+- **ocis** – privater Obsidian-Vault (`OCIS_PRIVATE_USER`/`_TOKEN`), der
+  einzige Zugriff, den dieser Space braucht
 - **pdf** – `npx @sylphx/anymd@8.5.1`, für Beipackzettel
-- **ssh-mcp** – `config-general.toml`, also ausschließlich `carsten-pc`
-- **notion** und **super-productivity** sind explizit deaktiviert
-  (`enabled: false`) — die gehören in den General-Space, nicht hierher
+
+Kein `ssh-mcp`, kein notion, kein super-productivity.
+
+## Lage im Repo
+Der Space liegt unter `workspaces/tabletten/` — **neben** dem Profilordner
+`workspaces/general/`, nicht darin. Grund: OpenCode mischt die Config aller
+Elternverzeichnisse ein; unter `workspaces/general/` würde er notion und
+super-productivity erben. Der Start läuft trotzdem im general-Container
+(`WS_LIST`-Eintrag `Tabletten:../tabletten`).
 
 ## Bestand
 - Vault: `/01-Gesundheit/Tabletten-Wiki/`, alle Notizen flach im Ordner

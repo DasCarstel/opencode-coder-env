@@ -86,13 +86,17 @@ liegen in OpenBao (`secret/data/mcp/opengym|picnic|yazio`) und sind Teil der
 `mcp-server-general`-Policy.
 
 Ebenfalls im General-Profil: der Herdr-Space **„Tabletten"**
-(`workspaces/general/tabletten/`, Agent `opencode-tabletten`). Er hat eine eigene
-`opencode.json`: nur **ocis** (privater Obsidian-Vault), **pdf** und **ssh-mcp**
-(Profil `carsten-pc`); **notion** und **super-productivity** sind dort
-deaktiviert. Er dient ausschließlich dem Medikamenten-Katalog unter
-`/01-Gesundheit/Tabletten-Wiki/`. Die Fachregeln (ID-System mit
-Beschwerde-Buchstaben, MHD-Format, Bestand/Archiv, To-Go) stehen im Skill
-`tabletten-wiki` (`skills/tabletten/`), der nur in diesem Space eingebunden ist.
+(`workspaces/tabletten/`, Agent `opencode-tabletten`). Er liegt bewusst **neben**
+dem Profilordner statt darin: OpenCode mischt die Configs aller Elternverzeichnisse
+ein, sonst würde er notion und super-productivity aus
+`workspaces/general/opencode.json` erben. Der Space läuft trotzdem im
+general-Container (`WS_LIST`-Eintrag `Tabletten:../tabletten`). Seine
+`opencode.json` enthält nur **ocis** (privater Obsidian-Vault) und **pdf** — kein
+SSH, kein notion, kein super-productivity. Er dient ausschließlich dem
+Medikamenten-Katalog unter `/01-Gesundheit/Tabletten-Wiki/`; die Fachregeln
+(ID-System mit Beschwerde-Buchstaben, MHD-Format, Bestand/Archiv, To-Go) stehen
+im Skill `tabletten-wiki` (`skills/tabletten/`), der nur in diesem Space
+eingebunden ist.
 
 ### 7. minijob (MuellerConnect)
 Der Workspace des externen Kunden-Spaces. Vollständig abgeschnitten: kein SSH-Zugang

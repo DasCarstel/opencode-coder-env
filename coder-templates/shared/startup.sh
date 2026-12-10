@@ -2049,7 +2049,11 @@ if [ -x "$HERDR_BIN" ]; then
       ;;
     general)
       WS_BASE="$REPO_DIR/workspaces/general"
-      WS_LIST=("General:.:opencode-general" "Health:health:opencode-health" "Tabletten:tabletten:opencode-tabletten")
+      # Tabletten liegt bewusst NEBEN dem general-Profil (../tabletten):
+      # OpenCode mischt die Configs aller Elternverzeichnisse ein, sonst würde
+      # der Space notion + super-productivity aus workspaces/general/opencode.json
+      # erben. Der Space läuft trotzdem im general-Container.
+      WS_LIST=("General:.:opencode-general" "Health:health:opencode-health" "Tabletten:../tabletten:opencode-tabletten")
       ;;
     muellerconnect)
       WS_BASE="$REPO_DIR/workspaces/minijob"
