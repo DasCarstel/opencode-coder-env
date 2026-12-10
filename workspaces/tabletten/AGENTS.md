@@ -20,7 +20,10 @@ Session-lokal in `opencode.json` festgelegt — bewusst nur zwei:
   einzige Zugriff, den dieser Space braucht
 - **pdf** – `npx @sylphx/anymd@8.5.1`, für Beipackzettel
 
-Kein `ssh-mcp`, kein notion, kein super-productivity.
+Dazu kommt **ssh-mcp** aus der globalen Config des general-Profils
+(`config-general.toml`, also ausschließlich `carsten-pc`) — hier nicht nötig,
+aber harmlos. **notion und super-productivity sind weg**: die standen in
+`workspaces/general/opencode.json` und wurden nur vererbt.
 
 ## Lage im Repo
 Der Space liegt unter `workspaces/tabletten/` — **neben** dem Profilordner
