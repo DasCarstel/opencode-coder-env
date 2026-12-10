@@ -9,8 +9,19 @@ angelegt, geprüft und gepflegt.
 ## Pflicht-Skill
 Vor jeder Arbeit **`tabletten-wiki`** laden (dort stehen Datenmodell,
 ID-System, Buchstaben-Legende und Arbeitsabläufe) und **`obsidian`** für den
-Dateizugriff. Beide werden über die globale Config des general-Profils
-eingebunden (`skills/obsidian`), es braucht keine session-lokale `skills`-Liste.
+Dateizugriff. Der Skill liegt in `skills/tabletten/` und wird ausschließlich
+über die session-lokale `opencode.json` dieses Spaces eingebunden — in anderen
+Spaces (auch Server Management) ist er bewusst nicht sichtbar.
+
+## MCP-Server
+Session-lokal in `opencode.json` festgelegt:
+
+- **ocis** – privater Obsidian-Vault (`OCIS_PRIVATE_USER`/`_TOKEN`), das ist der
+  einzige Zugriff, den dieser Space wirklich braucht
+- **pdf** – `npx @sylphx/anymd@8.5.1`, für Beipackzettel
+- **ssh-mcp** – `config-general.toml`, also ausschließlich `carsten-pc`
+- **notion** und **super-productivity** sind explizit deaktiviert
+  (`enabled: false`) — die gehören in den General-Space, nicht hierher
 
 ## Bestand
 - Vault: `/01-Gesundheit/Tabletten-Wiki/`, alle Notizen flach im Ordner

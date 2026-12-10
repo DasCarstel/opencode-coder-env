@@ -1,0 +1,59 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "skills": [
+    "../../../skills/shared",
+    "../../../skills/general",
+    "../../../skills/obsidian",
+    "../../../skills/server",
+    "../../../skills/tabletten"
+  ],
+  "mcp": {
+    "servers": {
+      "ocis": {
+        "type": "local",
+        "command": [
+          "/root/.local/bin/ocis-mcp-server"
+        ],
+        "environment": {
+          "OCIS_MCP_OCIS_URL": "https://opencloud.mueller-nas.de",
+          "OCIS_MCP_APP_TOKEN_USER": "{env:OCIS_PRIVATE_USER}",
+          "OCIS_MCP_APP_TOKEN_VALUE": "{env:OCIS_PRIVATE_TOKEN}"
+        }
+      },
+      "pdf": {
+        "type": "local",
+        "command": [
+          "npx",
+          "-y",
+          "@sylphx/anymd@8.5.1"
+        ]
+      },
+      "ssh-mcp": {
+        "type": "local",
+        "command": [
+          "ssh-mcp",
+          "--config=/root/.config/ssh-mcp/config-general.toml"
+        ]
+      },
+      "notion": {
+        "type": "remote",
+        "url": "https://mcp.notion.com/mcp",
+        "enabled": false
+      },
+      "super-productivity": {
+        "type": "remote",
+        "url": "https://mcp-superproductivity.mueller-nas.de/mcp",
+        "headers": {
+          "Authorization": "Bearer {env:SP_MCP_TOKEN}",
+          "Accept": "application/json"
+        },
+        "enabled": false
+      }
+    }
+  },
+  "permission": {
+    "edit": "allow",
+    "bash": "allow",
+    "webfetch": "allow"
+  }
+}
