@@ -85,6 +85,15 @@ General-Space). Die Zugangsdaten
 liegen in OpenBao (`secret/data/mcp/opengym|picnic|yazio`) und sind Teil der
 `mcp-server-general`-Policy.
 
+Ebenfalls im General-Profil: der Herdr-Space **„Tabletten"**
+(`workspaces/general/tabletten/`, Agent `opencode-tabletten`). Er hat keinen
+eigenen MCP-Satz — nur den geerbten oCIS-Zugriff auf den privaten Vault — und
+dient ausschließlich dem Medikamenten-Katalog unter
+`/01-Gesundheit/Tabletten-Wiki/`. Die Fachregeln (ID-System mit
+Beschwerde-Buchstaben, MHD-Format, Bestand/Archiv, To-Go) stehen im Skill
+`tabletten-wiki` (`skills/obsidian/tabletten-wiki`), der über die globale
+Config des Profils geladen wird.
+
 ### 7. minijob (MuellerConnect)
 Der Workspace des externen Kunden-Spaces. Vollständig abgeschnitten: kein SSH-Zugang
 (anders als General, das den Carsten-PC erreicht), kein internes Netz. Zusätzlich zum privaten oCIS-Zugriff hat er den **MuellerConnect-

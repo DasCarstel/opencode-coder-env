@@ -2049,7 +2049,7 @@ if [ -x "$HERDR_BIN" ]; then
       ;;
     general)
       WS_BASE="$REPO_DIR/workspaces/general"
-      WS_LIST=("General:.:opencode-general" "Health:health:opencode-health")
+      WS_LIST=("General:.:opencode-general" "Health:health:opencode-health" "Tabletten:tabletten:opencode-tabletten")
       ;;
     muellerconnect)
       WS_BASE="$REPO_DIR/workspaces/minijob"
