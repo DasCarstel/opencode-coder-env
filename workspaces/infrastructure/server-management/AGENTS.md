@@ -37,9 +37,14 @@ Authentik über den Community-MCP (`authentik-mcp`).
 | `media` | 10.0.10.25 | Media (CT 115) |
 | `test` | 10.0.10.40 | Test (CT 105) |
 | `carsten-pc` | 10.0.0.20 | Carsten-PC (Windows, User carst, VLAN 10.0.0.0/24) |
+| `carsten-laptop` | Tailscale-IP aus OpenBao (`secret/data/mcp/ssh-mcp-laptop`) | Carsten-Laptop (Linux, via Tailscale; Key + Host kommen aus OpenBao — Profil erscheint erst, wenn `host` im Secret gesetzt ist) |
 
 > **Carsten-PC** ist Windows: kein `sudo` (`privileged-command` nicht verwenden) und die
 > Shell ist `cmd.exe`/PowerShell — POSIX-Helfer wie `ls`/`cat`/`grep` sind unzuverlässig.
+
+> **Carsten-Laptop** ist Linux (via Tailscale, noch nicht eingerichtet): eigener
+> Key + Host aus OpenBao (`secret/data/mcp/ssh-mcp-laptop`), POSIX-Helfer sind
+> verfügbar — anders als beim PC darf `privileged-command` verwendet werden.
 
 > **Kleve-Hosts** (`cleve-proxmox` .50, `cleve-truenas` .51, `cleve-docker` .52)
 > sind angeschlossen, gehören aber zum **cleve**-Workspace mit eigenen Skills.

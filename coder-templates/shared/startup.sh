@@ -712,6 +712,42 @@ except Exception:
     echo "  ⚠ Carsten-PC Key nicht gefunden (secret/data/mcp/ssh-mcp-pc)"
   fi
 
+  # ── ssh-mcp: eigener Key für den Carsten-Laptop (Linux, via Tailscale) ──────
+  # Host und User kommen ebenfalls aus dem Secret — das Profil unten wird nur
+  # angehängt, wenn 'host' gefüllt ist (keine Code-Änderung nötig, sobald der
+  # Laptop via Tailscale erreichbar ist).
+  SSH_MCP_LAPTOP_KEY=/root/.ssh/id_ed25519_mcp_laptop
+  LAPTOP_JSON=$(curl -sS --max-time 10 -H "X-Vault-Token: ${BAO_TOKEN}" \
+    "${OPENBAO_ADDR}/v1/secret/data/mcp/ssh-mcp-laptop" 2>/dev/null || echo "")
+  LAPTOP_KEY=$(printf '%s' "$LAPTOP_JSON" | python3 -c "
+import sys, json
+try:
+    print(json.load(sys.stdin)['data']['data'].get('private_key', ''))
+except Exception:
+    print('')
+")
+  LAPTOP_HOST=$(printf '%s' "$LAPTOP_JSON" | python3 -c "
+import sys, json
+try:
+    print(json.load(sys.stdin)['data']['data'].get('host', ''))
+except Exception:
+    print('')
+")
+  LAPTOP_USER=$(printf '%s' "$LAPTOP_JSON" | python3 -c "
+import sys, json
+try:
+    print(json.load(sys.stdin)['data']['data'].get('user', ''))
+except Exception:
+    print('')
+")
+  if [ -n "$LAPTOP_KEY" ]; then
+    printf '%s\n' "$LAPTOP_KEY" > "$SSH_MCP_LAPTOP_KEY"
+    chmod 600 "$SSH_MCP_LAPTOP_KEY"
+    echo "  ✓ Carsten-Laptop Key installiert ($SSH_MCP_LAPTOP_KEY)"
+  else
+    echo "  ⚠ Carsten-Laptop Key nicht gefunden (secret/data/mcp/ssh-mcp-laptop)"
+  fi
+
   # ── ssh-mcp Konfiguration ───────────────────────────────────────────────────
   echo ""
   echo "=== ssh-mcp Config ==="
@@ -729,6 +765,9 @@ transferRoot = "/root/.ssh-mcp-transfers"
 prod = ["read-only", "safe", "destructive", "privileged"]
 kleve = ["read-only", "safe", "destructive", "privileged"]
 pc = ["read-only", "safe", "destructive", "privileged"]
+# laptop-Binding wird vom Profil carsten-laptop genutzt (Host kommt aus OpenBao;
+# ohne gesetztes 'host' existiert das Profil einfach nicht).
+laptop = ["read-only", "safe", "destructive", "privileged"]
 
 [[profiles]]
 name = "docker-host"
@@ -877,6 +916,9 @@ transferRoot = "/root/.ssh-mcp-transfers"
 prod = ["read-only", "safe", "destructive", "privileged"]
 kleve = ["read-only", "safe", "destructive", "privileged"]
 pc = ["read-only", "safe", "destructive", "privileged"]
+# laptop-Binding wird vom Profil carsten-laptop genutzt (Host kommt aus OpenBao;
+# ohne gesetztes 'host' existiert das Profil einfach nicht).
+laptop = ["read-only", "safe", "destructive", "privileged"]
 
 [[profiles]]
 name = "docker-host"
@@ -1059,6 +1101,29 @@ approvalPolicy = "auto"
 MCPCFG
   chmod 700 /root/.config/ssh-mcp
   chmod 600 /root/.config/ssh-mcp/config.toml /root/.config/ssh-mcp/config-full.toml /root/.config/ssh-mcp/config-cleve.toml
+
+  # Profil carsten-laptop dynamisch anhängen — der Host (Tailscale-IP bzw.
+  # MagicDNS-Name) kommt aus dem Secret (secret/data/mcp/ssh-mcp-laptop), damit
+  # später keine Code-Änderung nötig ist: Sobald das Feld 'host' gefüllt ist,
+  # erscheint das Profil beim nächsten Start automatisch in beiden Configs.
+  # (Quoted Heredocs → Anhängen per printf, nicht inline variablisieren.)
+  if [ -n "$LAPTOP_HOST" ]; then
+    case "$LAPTOP_HOST" in
+      *'"'*)
+        echo "  ⚠ Profil carsten-laptop übersprungen (Host enthält Anführungszeichen)"
+        ;;
+      *)
+        LAPTOP_PROFILE_TOML=$(printf '\n# Carsten-Laptop (Linux, via Tailscale) — eigener Key (ssh-mcp-laptop), Host aus OpenBao\n[[profiles]]\nname = "carsten-laptop"\nhost = "%s"\nport = 22\nuser = "%s"\nauth = "key"\nkeyRef = "/root/.ssh/id_ed25519_mcp_laptop"\nrole = "admin"\ngroup = "laptop"\napprovalPolicy = "auto"' \
+          "$LAPTOP_HOST" "${LAPTOP_USER:-carst}")
+        printf '%s\n' "$LAPTOP_PROFILE_TOML" >> /root/.config/ssh-mcp/config.toml
+        printf '%s\n' "$LAPTOP_PROFILE_TOML" >> /root/.config/ssh-mcp/config-full.toml
+        echo "  ✓ Profil carsten-laptop ergänzt (Host: $LAPTOP_HOST)"
+        ;;
+    esac
+  else
+    echo "  ⚠ Profil carsten-laptop übersprungen (Feld 'host' im Secret ist leer)"
+  fi
+
   echo "  ✓ ssh-mcp Config erstellt"
 fi
 

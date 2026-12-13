@@ -221,8 +221,8 @@ trotzdem, nur SSH-Zugriffe scheitern dann.
 
 | Datei | Default-Profil | Gruppen | Enthält |
 |-------|----------------|---------|---------|
-| `config.toml` | `docker-host` | `prod`, `kleve`, `pc` | Krefeld- + Kleve-Profile + `carsten-pc` |
-| `config-full.toml` | `docker-host` | `prod`, `kleve`, `pc` | identisch zu `config.toml` |
+| `config.toml` | `docker-host` | `prod`, `kleve`, `pc`, `laptop` | Krefeld- + Kleve-Profile + `carsten-pc` (+ `carsten-laptop`, nur wenn `host` im Secret gesetzt) |
+| `config-full.toml` | `docker-host` | `prod`, `kleve`, `pc`, `laptop` | identisch zu `config.toml` |
 | `config-cleve.toml` | `cleve-docker` | nur `kleve` | **ausschließlich** Kleve-Profile |
 | `config-general.toml` | `carsten-pc` | nur `pc` | **ausschließlich** das Profil `carsten-pc` |
 
@@ -270,6 +270,21 @@ Erreichbar über Tailscale-Tunnel bzw. Subnet-Route.
 Erreichbar per Inter-VLAN-Routing bzw. NAT über den Docker-Host. Details und
 Windows-Einschränkungen: [Windows-Caveats](#windows-caveats-carsten-pc).
 
+**Carsten-Laptop** (Gruppe `laptop`) — nur in `config.toml` und `config-full.toml`
+(**nicht** in `config-cleve.toml`/`config-general.toml`):
+
+| Profil | Host | Zweck |
+|--------|------|-------|
+| `carsten-laptop` | Tailscale-IP aus OpenBao (`secret/data/mcp/ssh-mcp-laptop`, Feld `host`) | privater Linux-Laptop |
+
+Der Laptop ist **noch nicht** via Tailscale eingerichtet. Deshalb steht das
+Profil nicht in den Heredocs: `startup.sh` hängt es per `printf` dynamisch an,
+**nur wenn** das Feld `host` im Secret gesetzt ist — sobald der Laptop über
+Tailscale erreichbar ist, genügt `bao kv patch secret/mcp/ssh-mcp-laptop
+host=<TAILSCALE-IP>` (plus `user`, falls abweichend) und der nächste
+Workspace-Start bindet ihn ohne Code-Änderung an. Key: eigener ed25519-Key
+`/root/.ssh/id_ed25519_mcp_laptop`, Bootstrap in `scripts/bootstrap-hosts.sh`.
+
 ### Policy
 
 ```toml
@@ -282,6 +297,7 @@ transferRoot = "/root/.ssh-mcp-transfers"
 prod  = ["read-only", "safe", "destructive", "privileged"]
 kleve = ["read-only", "safe", "destructive", "privileged"]
 pc    = ["read-only", "safe", "destructive", "privileged"]
+laptop = ["read-only", "safe", "destructive", "privileged"]   # carsten-laptop (Host aus OpenBao)
 
 [[profiles]]
 role = "admin"

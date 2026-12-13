@@ -189,7 +189,7 @@ if [ -z "$POLICY_EXISTS" ]; then
   curl -sS -X PUT -H "X-Vault-Token: $OPENBAO_ROOT_TOKEN" \
     -H "Content-Type: application/json" \
     -d '{
-      "policy": "path \"secret/data/mcp/github\" { capabilities = [\"read\"] }\npath \"secret/data/mcp/opencloud-ocis\" { capabilities = [\"read\"] }\npath \"secret/data/mcp/opencode-go\" { capabilities = [\"read\"] }\npath \"secret/data/mcp/hermes-opencode-service\" { capabilities = [\"read\"] }\npath \"secret/data/mcp/ssh-mcp-pc\" { capabilities = [\"read\"] }\npath \"secret/metadata/mcp/github\" { capabilities = [\"list\",\"read\"] }\npath \"secret/metadata/mcp/opencloud-ocis\" { capabilities = [\"list\",\"read\"] }\npath \"secret/metadata/mcp/opencode-go\" { capabilities = [\"list\",\"read\"] }\npath \"secret/metadata/mcp/hermes-opencode-service\" { capabilities = [\"list\",\"read\"] }\npath \"secret/metadata/mcp/ssh-mcp-pc\" { capabilities = [\"list\",\"read\"] }\npath \"auth/token/renew-self\" { capabilities = [\"update\"] }\npath \"auth/token/revoke-self\" { capabilities = [\"update\"] }"
+      "policy": "path \"secret/data/mcp/github\" { capabilities = [\"read\"] }\npath \"secret/data/mcp/opencloud-ocis\" { capabilities = [\"read\"] }\npath \"secret/data/mcp/opencode-go\" { capabilities = [\"read\"] }\npath \"secret/data/mcp/hermes-opencode-service\" { capabilities = [\"read\"] }\npath \"secret/data/mcp/ssh-mcp-pc\" { capabilities = [\"read\"] }\npath \"secret/data/mcp/ssh-mcp-laptop\" { capabilities = [\"read\"] }\npath \"secret/metadata/mcp/github\" { capabilities = [\"list\",\"read\"] }\npath \"secret/metadata/mcp/opencloud-ocis\" { capabilities = [\"list\",\"read\"] }\npath \"secret/metadata/mcp/opencode-go\" { capabilities = [\"list\",\"read\"] }\npath \"secret/metadata/mcp/hermes-opencode-service\" { capabilities = [\"list\",\"read\"] }\npath \"secret/metadata/mcp/ssh-mcp-pc\" { capabilities = [\"list\",\"read\"] }\npath \"secret/metadata/mcp/ssh-mcp-laptop\" { capabilities = [\"list\",\"read\"] }\npath \"auth/token/renew-self\" { capabilities = [\"update\"] }\npath \"auth/token/revoke-self\" { capabilities = [\"update\"] }"
     }' \
     "${OPENBAO_ADDR}/v1/sys/policies/acl/mcp-server-general" >/dev/null 2>&1
   echo "  ✓ Policy erstellt"
@@ -264,6 +264,31 @@ path \"secret/metadata/mcp/yazio\" { capabilities = [\"list\",\"read\"] }"
     ;;
 esac
 
+# Nachtrag: ssh-mcp-laptop (Carsten-Laptop, Tailscale). Idempotent wie die
+# Nachträge oben — die Grunddefinition der Policies enthält diesen Pfad nicht,
+# damit auch bereits bestehende Instanzen den neuen Pfad erhalten.
+for _pol in mcp-server-general mcp-server-uni; do
+  _cur_policy=$(curl -sS -H "X-Vault-Token: $OPENBAO_ROOT_TOKEN" \
+    "${OPENBAO_ADDR}/v1/sys/policies/acl/$_pol" 2>/dev/null | \
+    python3 -c "import sys,json; print(json.load(sys.stdin).get('data',{}).get('policy',''))" 2>/dev/null || echo "")
+  case "$_cur_policy" in
+    *ssh-mcp-laptop*) ;;
+    "")
+      echo "  ⚠ Policy $_pol nicht lesbar – ssh-mcp-laptop-Nachtrag übersprungen"
+      ;;
+    *)
+      _new_policy="${_cur_policy}
+path \"secret/data/mcp/ssh-mcp-laptop\" { capabilities = [\"read\"] }
+path \"secret/metadata/mcp/ssh-mcp-laptop\" { capabilities = [\"list\",\"read\"] }"
+      python3 -c 'import json,sys; print(json.dumps({"policy": sys.stdin.read()}))' <<< "$_new_policy" | \
+        curl -sS -X PUT -H "X-Vault-Token: $OPENBAO_ROOT_TOKEN" \
+          -H "Content-Type: application/json" --data-binary @- \
+          "${OPENBAO_ADDR}/v1/sys/policies/acl/$_pol" >/dev/null 2>&1
+      echo "  ✓ Policy $_pol um ssh-mcp-laptop ergänzt"
+      ;;
+  esac
+done
+
 # ─── Policy: mcp-server-uni (Least Privilege für den uni-Space) ─────────────
 
 echo ""
@@ -277,7 +302,7 @@ if [ -z "$POLICY_EXISTS" ]; then
   curl -sS -X PUT -H "X-Vault-Token: $OPENBAO_ROOT_TOKEN" \
     -H "Content-Type: application/json" \
     -d '{
-      "policy": "path \"secret/data/uni/*\" { capabilities = [\"read\",\"list\"] }\npath \"secret/metadata/uni/*\" { capabilities = [\"list\",\"read\"] }\npath \"secret/data/mcp/github\" { capabilities = [\"read\"] }\npath \"secret/data/mcp/opencloud-ocis\" { capabilities = [\"read\"] }\npath \"secret/data/mcp/opencode-go\" { capabilities = [\"read\"] }\npath \"secret/data/mcp/hermes-opencode-service\" { capabilities = [\"read\"] }\npath \"secret/data/mcp/ssh-mcp-pc\" { capabilities = [\"read\"] }\npath \"secret/metadata/mcp/github\" { capabilities = [\"list\",\"read\"] }\npath \"secret/metadata/mcp/opencloud-ocis\" { capabilities = [\"list\",\"read\"] }\npath \"secret/metadata/mcp/opencode-go\" { capabilities = [\"list\",\"read\"] }\npath \"secret/metadata/mcp/hermes-opencode-service\" { capabilities = [\"list\",\"read\"] }\npath \"secret/metadata/mcp/ssh-mcp-pc\" { capabilities = [\"list\",\"read\"] }\npath \"auth/token/renew-self\" { capabilities = [\"update\"] }\npath \"auth/token/revoke-self\" { capabilities = [\"update\"] }"
+      "policy": "path \"secret/data/uni/*\" { capabilities = [\"read\",\"list\"] }\npath \"secret/metadata/uni/*\" { capabilities = [\"list\",\"read\"] }\npath \"secret/data/mcp/github\" { capabilities = [\"read\"] }\npath \"secret/data/mcp/opencloud-ocis\" { capabilities = [\"read\"] }\npath \"secret/data/mcp/opencode-go\" { capabilities = [\"read\"] }\npath \"secret/data/mcp/hermes-opencode-service\" { capabilities = [\"read\"] }\npath \"secret/data/mcp/ssh-mcp-pc\" { capabilities = [\"read\"] }\npath \"secret/data/mcp/ssh-mcp-laptop\" { capabilities = [\"read\"] }\npath \"secret/metadata/mcp/github\" { capabilities = [\"list\",\"read\"] }\npath \"secret/metadata/mcp/opencloud-ocis\" { capabilities = [\"list\",\"read\"] }\npath \"secret/metadata/mcp/opencode-go\" { capabilities = [\"list\",\"read\"] }\npath \"secret/metadata/mcp/hermes-opencode-service\" { capabilities = [\"list\",\"read\"] }\npath \"secret/metadata/mcp/ssh-mcp-pc\" { capabilities = [\"list\",\"read\"] }\npath \"secret/metadata/mcp/ssh-mcp-laptop\" { capabilities = [\"list\",\"read\"] }\npath \"auth/token/renew-self\" { capabilities = [\"update\"] }\npath \"auth/token/revoke-self\" { capabilities = [\"update\"] }"
     }' \
     "${OPENBAO_ADDR}/v1/sys/policies/acl/mcp-server-uni" >/dev/null 2>&1
   echo "  ✓ Policy erstellt"
@@ -370,6 +395,53 @@ echo "  → Public-Key für den Carsten-PC (in authorized_keys des Users 'carst'
 curl -sS -H "X-Vault-Token: $OPENBAO_ROOT_TOKEN" \
   "${OPENBAO_ADDR}/v1/secret/data/mcp/ssh-mcp-pc" 2>/dev/null | \
   python3 -c "import sys,json; print('    ' + (json.load(sys.stdin).get('data',{}).get('data',{}).get('public_key','') or 'FEHLT').strip())"
+
+# ─── Secret: ssh-mcp-laptop (exklusiver Key für den Carsten-Laptop) ─────────
+# Linux-Privatlaptop, erreichbar über Tailscale. Der Host (Tailscale-IP bzw.
+# MagicDNS-Name) und der Login-User leben im Secret: startup.sh baut daraus
+# dynamisch das Profil 'carsten-laptop' — sobald 'host' gefüllt ist, ist der
+# Laptop angebunden, ohne dass Code geändert werden muss.
+
+echo ""
+echo "=== OpenBao: Secret ssh-mcp-laptop ==="
+LAPTOP_PUB_EXISTS=$(curl -sS -H "X-Vault-Token: $OPENBAO_ROOT_TOKEN" \
+  "${OPENBAO_ADDR}/v1/secret/data/mcp/ssh-mcp-laptop" 2>/dev/null | \
+  python3 -c "import sys,json; print(json.load(sys.stdin).get('data',{}).get('data',{}).get('public_key',''))" 2>/dev/null || echo "")
+
+if [ -z "$LAPTOP_PUB_EXISTS" ]; then
+  echo "  → ssh-mcp-Laptop-Key wird erzeugt..."
+  TMPKEY_DIR=$(mktemp -d)
+  ssh-keygen -t ed25519 -f "$TMPKEY_DIR/id_ed25519_laptop" -N "" -C "ssh-mcp-carsten-laptop" -q
+  LAPTOP_PRIV=$(cat "$TMPKEY_DIR/id_ed25519_laptop")
+  LAPTOP_PUB=$(cat "$TMPKEY_DIR/id_ed25519_laptop.pub")
+  rm -rf "$TMPKEY_DIR"
+  python3 - "$OPENBAO_ADDR" "$OPENBAO_ROOT_TOKEN" "$LAPTOP_PRIV" "$LAPTOP_PUB" <<'PY'
+import json, sys, urllib.request
+addr, tok, priv, pub = sys.argv[1:5]
+body = json.dumps({"data": {
+    "private_key": priv,
+    "public_key": pub,
+    "host": "",          # Platzhalter: Tailscale-IP/MagicDNS des Laptops, manuell setzen
+    "user": "carst",     # Platzhalter: Login-User auf dem Laptop
+    "comment": "ssh-mcp Carsten-Laptop (Linux) via Tailscale; host/user bei Bedarf manuell pflegen",
+}}).encode()
+req = urllib.request.Request(addr + "/v1/secret/data/mcp/ssh-mcp-laptop", data=body,
+                             method="POST",
+                             headers={"X-Vault-Token": tok, "Content-Type": "application/json"})
+urllib.request.urlopen(req, timeout=15).read()
+PY
+  echo "  ✓ Secret erstellt (privater + öffentlicher Key, Platzhalter host/user)"
+else
+  echo "  ✓ Secret existiert bereits"
+fi
+
+echo "  → Public-Key für den Carsten-Laptop (in authorized_keys des Users auf dem Laptop):"
+curl -sS -H "X-Vault-Token: $OPENBAO_ROOT_TOKEN" \
+  "${OPENBAO_ADDR}/v1/secret/data/mcp/ssh-mcp-laptop" 2>/dev/null | \
+  python3 -c "import sys,json; print('    ' + (json.load(sys.stdin).get('data',{}).get('data',{}).get('public_key','') or 'FEHLT').strip())"
+echo "  → Sobald der Laptop via Tailscale erreichbar ist, das Feld 'host' pflegen"
+echo "    (KV-v2 patch, nicht put — die übrigen Felder bleiben erhalten):"
+echo "      bao kv patch secret/mcp/ssh-mcp-laptop host=<TAILSCALE-IP-Oder-MagicDNS>"
 
 # ─── general-Template: Role-ID ausgeben ─────────────────────────────────────
 
