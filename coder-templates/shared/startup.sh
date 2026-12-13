@@ -765,9 +765,6 @@ transferRoot = "/root/.ssh-mcp-transfers"
 prod = ["read-only", "safe", "destructive", "privileged"]
 kleve = ["read-only", "safe", "destructive", "privileged"]
 pc = ["read-only", "safe", "destructive", "privileged"]
-# laptop-Binding wird vom Profil carsten-laptop genutzt (Host kommt aus OpenBao;
-# ohne gesetztes 'host' existiert das Profil einfach nicht).
-laptop = ["read-only", "safe", "destructive", "privileged"]
 
 [[profiles]]
 name = "docker-host"
@@ -916,9 +913,6 @@ transferRoot = "/root/.ssh-mcp-transfers"
 prod = ["read-only", "safe", "destructive", "privileged"]
 kleve = ["read-only", "safe", "destructive", "privileged"]
 pc = ["read-only", "safe", "destructive", "privileged"]
-# laptop-Binding wird vom Profil carsten-laptop genutzt (Host kommt aus OpenBao;
-# ohne gesetztes 'host' existiert das Profil einfach nicht).
-laptop = ["read-only", "safe", "destructive", "privileged"]
 
 [[profiles]]
 name = "docker-host"
@@ -1117,6 +1111,24 @@ MCPCFG
           "$LAPTOP_HOST" "${LAPTOP_USER:-carst}")
         printf '%s\n' "$LAPTOP_PROFILE_TOML" >> /root/.config/ssh-mcp/config.toml
         printf '%s\n' "$LAPTOP_PROFILE_TOML" >> /root/.config/ssh-mcp/config-full.toml
+        # laptop-Binding nur setzen, wenn das Profil auch existiert — ein
+        # Binding ohne Profil lassen ssh-mcp mit einem Policy-Fehler (Exit 2)
+        # sterben. Idempotent: bestehende Zeile wird nicht doppelt eingefügt.
+        for cfg in /root/.config/ssh-mcp/config.toml /root/.config/ssh-mcp/config-full.toml; do
+          python3 - "$cfg" << 'PYBIND'
+import sys
+path = sys.argv[1]
+with open(path) as f:
+    lines = f.read().splitlines()
+binding = 'laptop = ["read-only", "safe", "destructive", "privileged"]'
+if any(line.strip() == binding for line in lines):
+    sys.exit(0)
+idx = next(i for i, line in enumerate(lines) if line.strip() == '[policy.roleBindings.admin]')
+lines.insert(idx + 1, binding)
+with open(path, 'w') as f:
+    f.write('\n'.join(lines) + '\n')
+PYBIND
+        done
         echo "  ✓ Profil carsten-laptop ergänzt (Host: $LAPTOP_HOST)"
         ;;
     esac
