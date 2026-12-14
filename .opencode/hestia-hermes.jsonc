@@ -143,6 +143,11 @@
   "platforms": {
     "api_server": {
       "extra": {
+        // tool_progress_events=false: der SSE-/API-Turn soll keine
+        // tool.progress-Events streamen (gemessen 2026-12-14: 46 Events
+        // pro Turn, blockierte das saubere Stream-Ende). Deep-Merged via
+        // apply-hermes.sh (Sektion "platforms", adv-merge.py).
+        "tool_progress_events": false,
         "model_routes": {
           "hermes-voice": {
             "provider": "opencode-go",
