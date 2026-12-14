@@ -1039,9 +1039,10 @@ function gwProvider(base) {
 }
 
 // Nutzungszeile aus by_model (24 h) für einen Modell-Alias — null ohne Daten.
-function gwModelUsage(name) {
+// SpendLogs führt den Upstream-Namen ("openai/glm-5.3-flash"), nicht den Alias.
+function gwModelUsage(name, upstream) {
   const rows = gateway?.usage?.by_model || []
-  return rows.find((r) => r.model === name) || null
+  return rows.find((r) => r.model === name || (upstream && r.model === upstream)) || null
 }
 
 // ── Wardrobe Panel (GET /api/wardrobe/panel, POST /api/wardrobe/settings) ──
@@ -3236,8 +3237,8 @@ setInterval(loadGateway, 60000)
               <b>{m.name}</b>
               {#if m.upstream}<span class="gwTipRow">Upstream: <span class="mono">{m.upstream}</span></span>{/if}
               {#if m.api_base}<span class="gwTipRow">Provider: {gwProvider(m.api_base)} <span class="mono">({m.api_base})</span></span>{/if}
-              {#if gwModelUsage(m.name)}
-                <span class="gwTipRow">24 h: {gwModelUsage(m.name).count} Requests · {gwModelUsage(m.name).tokens} Tokens · {gwMoney(gwModelUsage(m.name).spend)}</span>
+              {#if gwModelUsage(m.name, m.upstream)}
+                <span class="gwTipRow">24 h: {gwModelUsage(m.name, m.upstream).count} Requests · {gwModelUsage(m.name, m.upstream).tokens} Tokens · {gwMoney(gwModelUsage(m.name, m.upstream).spend)}</span>
               {/if}
               <span class="gwTipRow muted">Klicken zum Anheften</span>
             </span>
