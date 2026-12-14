@@ -31,6 +31,7 @@ import importlib
 import json
 import os
 import re
+import subprocess
 import sys
 import types
 
@@ -485,6 +486,112 @@ def main():
         for ref in refs:
             p = os.path.join(refs_dir, ref)
             check(f"Referenz vorhanden: {skill}/references/{ref}", os.path.isfile(p))
+
+    print("\n[14] profiles.<name>.agent überlebt einen Panel-Apply (Datenverlust-Fix)")
+    # SOT-Variante: Profil mit agent-Block (wie .opencode/hestia-hermes.jsonc).
+    sot_kleve = json.loads(json.dumps(SOT))
+    sot_kleve["profiles"] = {"kleve": {
+        "enabled": True,
+        "primary": {"provider": "opencode-go", "model": "beam-contributor"},
+        "agent": {"max_turns": 40},
+    }}
+
+    def reset_with(sot):
+        """reset(), aber mit anderer SOT-Fixture."""
+        FILES.clear()
+        CALLS["put_files"].clear()
+        CALLS["dispatch"].clear()
+        FILES[HERMES_PATH] = json.dumps(sot)
+        sys.modules.pop("hermes", None)
+        mod = importlib.import_module("hermes")
+        mod._CACHE.update(at=0.0, cfg=None, error=None)
+        return mod
+
+    # Panel-Payload OHNE profiles → agent muss aus der SOT übernommen werden.
+    h = reset_with(sot_kleve)
+    payload = json.loads(json.dumps(PANEL_PAYLOAD))
+    payload["primary"] = {"provider": "opencode-go", "model": "glm-5.3-flash"}
+    h.apply(payload)
+    written = json.loads(FILES[HERMES_PATH])
+    prof = written.get("profiles", {}).get("kleve", {})
+    check("profiles.kleve.agent überlebt Panel-Apply",
+          prof.get("agent") == {"max_turns": 40}, str(prof))
+    check("übrige Profil-Felder unverändert",
+          {k: v for k, v in prof.items() if k != "agent"}
+          == {"enabled": True,
+              "primary": {"provider": "opencode-go", "model": "beam-contributor"}},
+          str(prof))
+    check("_public() zeigt profiles.<name>.agent (sonst Diff-Schleife)",
+          h._public(json.loads(FILES[HERMES_PATH]))["profiles"]["kleve"]
+          .get("agent") == {"max_turns": 40})
+    # Zweiter Apply mit gleichem Payload → kein Commit (keine Diff-Schleife).
+    commits_after_first = len(CALLS["put_files"])
+    res = h.apply(payload)
+    check("kein Commit durch agent-Erhalt",
+          len(CALLS["put_files"]) == commits_after_first,
+          f"{len(CALLS['put_files'])} Commits, unchanged={res.get('unchanged')}")
+
+    # agent im Payload: Unsinn wird laut abgelehnt (kein stilles Durchwinken).
+    for bad_agent, name in (
+            ({"max_turns": {"deep": 1}}, "agent mit Dict-Wert abgelehnt"),
+            ({"max_turns": [40]}, "agent mit Listen-Wert abgelehnt"),
+            ({"max_turns": None}, "agent mit null abgelehnt"),
+            ("kein-objekt", "agent als String abgelehnt"),
+    ):
+        h = reset_with(sot_kleve)
+        payload = json.loads(json.dumps(PANEL_PAYLOAD))
+        payload["profiles"] = {"kleve": {"enabled": True, "agent": bad_agent}}
+        expect_apply_error(h, payload, name)
+
+    # Deaktiviertes Profil behält agent ebenfalls (für Re-Enable).
+    h = reset_with(sot_kleve)
+    payload = json.loads(json.dumps(PANEL_PAYLOAD))
+    payload["profiles"] = {"kleve": {"enabled": False}}
+    h.apply(payload)
+    written = json.loads(FILES[HERMES_PATH])
+    check("deaktiviertes Profil behält agent",
+          written["profiles"]["kleve"] == {"enabled": False, "agent": {"max_turns": 40}},
+          str(written["profiles"]))
+
+    print("\n[15] apply-hermes.sh: Backup-Rotation (letzte 10 pro Muster)")
+    # Statisch: Rotation definiert, Haltedauer 10, beide Muster (hestia+adv),
+    # Aufruf erst NACH config check + Neustart/Health (Abschnitt 7b).
+    check("trim_backups definiert", "trim_backups()" in sh_src)
+    check("trim_backups wird aufgerufen",
+          bool(re.search(r"^trim_backups ", sh_src, re.M)))
+    check("Haltedauer 10 Backups", "TRIM_KEEP=10" in sh_src)
+    check("Trim pro Muster (hestia+adv)", "for suffix in hestia adv" in sh_src)
+    check("numerische Sortierung nach epoch-Suffix", "sort -n" in sh_src)
+    m_trim = sh_src.find('trim_backups "$CONFIG_IN_CONTAINER"')
+    check("Trim-Aufruf vorhanden", m_trim != -1)
+    check("Trim erst nach config check + Neustart/Health",
+          m_trim != -1 and sh_src.rfind("config check") < m_trim
+          and "RESTARTED=1" in sh_src and sh_src.find("RESTARTED=1") < m_trim)
+    # Fehlende Dateien/leere Globs: || true-Guards vorhanden.
+    trim_src = sh_src[sh_src.find("trim_backups()"):sh_src.find("trim_backups()") + 2000]
+    check("Trim: leere Globs brechen nicht ab (|| true)", "|| true" in trim_src)
+
+    # Funktionale Prüfung der Auswahl-Logik: Spiegel der Pipeline aus
+    # trim_backups() (das Skript selbst braucht einen SSH-Container).
+    # 12 Backups, epoch-Suffixe durcheinander → die zwei ältesten fliegen,
+    # alphabetische Sortierung würde hier FALSCH löschen (1000 < 2).
+    proc = subprocess.run(
+        ["bash", "-c",
+         "awk -F- '{print $NF \"\\t\" $0}' | sort -n | cut -f2- | head -n -10"],
+        input="\n".join(f"/opt/data/config.yaml.bak-hestia-{e}" for e in
+                        (100, 2, 300, 1000, 50, 999, 7, 800, 60, 70, 80, 90)),
+        capture_output=True, text=True)
+    check("Trim-Selektion: älteste überzählige Backups zuerst (numerisch)",
+          proc.returncode == 0 and proc.stdout.split() ==
+          ["/opt/data/config.yaml.bak-hestia-2", "/opt/data/config.yaml.bak-hestia-7"],
+          (proc.stdout + proc.stderr).strip())
+    proc = subprocess.run(
+        ["bash", "-c",
+         "awk -F- '{print $NF \"\\t\" $0}' | sort -n | cut -f2- | head -n -10"],
+        input="", capture_output=True, text=True)
+    check("Trim-Selektion: leerer Glob → nichts zu löschen, kein Fehler",
+          proc.returncode == 0 and proc.stdout.strip() == "",
+          (proc.stdout + proc.stderr).strip())
 
     return 1 if fails else 0
 

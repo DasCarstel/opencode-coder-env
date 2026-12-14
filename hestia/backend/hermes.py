@@ -325,6 +325,21 @@ def _validate_agent(section) -> dict:
     return out
 
 
+def _validate_profile_agent(agent, label: str) -> dict:
+    """profiles.<name>.agent validieren: nur harmlose Skalare (Zahlen, Bools,
+    Strings). Kein freies Durchwinkern von beliebigem JSON — Dicts/Listen
+    fliegen raus. Nicht vorhanden oder kein Objekt → {} (nichts schreiben)."""
+    if not isinstance(agent, dict):
+        return {}
+    out = {}
+    for key, value in agent.items():
+        if not isinstance(value, (bool, int, float, str)):
+            raise ApplyError(
+                f"{label}.{key}: nur Zahlen, Bools oder Strings erlaubt")
+        out[str(key)] = copy.deepcopy(value)
+    return out
+
+
 def _validate_providers(section) -> dict:
     """providers-Sektion validieren; fremde Provider/Keys bleiben erhalten."""
     if section is None:
@@ -494,6 +509,13 @@ def _profiles_public(profiles: dict, cfg: dict) -> dict:
                 else bool(base_pool.get("onlyActiveWhenExpiring")),
             },
         }
+        # agent durchreichen (z. B. profiles.kleve.agent.max_turns): fehlt er
+        # hier, unterscheidet sich _public() dauerhaft von _public(new_cfg)
+        # und jeder Apply meldet fälschlich "changed" — bzw. apply() würde
+        # den Key still löschen (Datenverlust).
+        prof_agent = prof.get("agent")
+        if isinstance(prof_agent, dict):
+            out[str(name)]["agent"] = copy.deepcopy(prof_agent)
     return out
 
 
@@ -581,8 +603,29 @@ def apply(payload: dict) -> dict:
         if not isinstance(prof, dict):
             continue
         label = f"profiles.{name}"
+        # profiles.<name>.agent durchreichen (das Panel schickt es (noch) nicht
+        # mit): Fehlt der Key im Payload, wird er aus der aktuellen SOT
+        # übernommen — sonst würde ein apply() ihn still löschen (Datenverlust).
+        # Gleiches Muster wie bei profiles_in oben: Fehlen sie im Payload,
+        # gelten die der aktuellen SOT.
+        if "agent" in prof:
+            # Im Payload: Unsinn laut ablehnen (kein stilles Durchwinken).
+            if not isinstance(prof["agent"], dict):
+                raise ApplyError(f"{label}.agent: muss ein Objekt sein")
+            p_agent = _validate_profile_agent(prof["agent"], f"{label}.agent")
+        else:
+            # Aus der aktuellen SOT übernommen: fehlt sie dort oder ist kein
+            # Objekt, wird nichts geschrieben (kein Fehler — ältere SOTs
+            # haben den Key schlicht nicht).
+            cur_prof = (current.get("profiles") or {}).get(name)
+            p_agent = _validate_profile_agent(
+                cur_prof.get("agent") if isinstance(cur_prof, dict) else None,
+                f"{label}.agent")
         if prof.get("enabled") is False:
-            profiles_out[str(name)] = {"enabled": False}
+            disabled_out = {"enabled": False}
+            if p_agent:
+                disabled_out["agent"] = p_agent
+            profiles_out[str(name)] = disabled_out
             continue
         p_out = {"enabled": True}
         p_in = prof.get("primary") if isinstance(prof.get("primary"), dict) else {}
@@ -607,6 +650,8 @@ def apply(payload: dict) -> dict:
                 "followActive": bool(prof["pool"].get("followActive")),
                 "onlyActiveWhenExpiring": bool(prof["pool"].get("onlyActiveWhenExpiring")),
             }
+        if p_agent:
+            p_out["agent"] = p_agent
         profiles_out[str(name)] = p_out
 
     pool_in = payload.get("pool") or {}

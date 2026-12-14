@@ -216,6 +216,43 @@ hermes_state_hash() {
 STATE_BEFORE="$(hermes_state_hash)"
 echo "→ Ist-Zustand (config.yaml + .env) vor dem Schreiben: ${STATE_BEFORE:-<nicht lesbar>}"
 
+# --- Backup-Rotation ---------------------------------------------------------
+# Nach erfolgreichem Apply die alten Backups pro Datei+Muster auf die letzten
+# 10 trimmen (numerisch sortiert nach dem epoch-Suffix, nicht alphabetisch).
+# Bewusst NICHT vor dem config check aufrufen: vorher würde man u. U. genau das
+# Backup löschen, das beim Rollback gebraucht wird. Fehlende Dateien / leere
+# Globs brechen den Lauf nicht ab (|| true). Einzige Ausnahme ohne Rotation:
+# patch_api_tool_surface legt pro Datei höchstens EIN Backup an (idempotenter
+# Patch, legt danach keines mehr an) — deshalb hier nicht getrimmt.
+TRIM_KEEP=10
+trim_backups() {
+  local target="$1"                      # Datei im Container, z. B. /opt/data/config.yaml
+  local suffix files file to_delete rm_args n total=0
+  for suffix in hestia adv; do
+    # Liste holen und numerisch nach dem epoch-Suffix sortieren (letztes
+    # "-<epoch>"-Feld; der Timestamp-Suffix ist reine Zahl).
+    files="$("${SSH[@]}" "docker exec '$HERMES_CONTAINER' sh -lc 'ls -1 ${target}.bak-${suffix}-* 2>/dev/null'" 2>/dev/null \
+      | awk -F- '{print $NF "\t" $0}' | sort -n | cut -f2- || true)"
+    # Alles außer den letzten TRIM_KEEP (neuesten) Backups löschen.
+    to_delete="$(printf '%s\n' "$files" | head -n -$TRIM_KEEP || true)"
+    if [[ -n "$to_delete" ]]; then
+      rm_args=""
+      n=0
+      while IFS= read -r file; do
+        [[ -z "$file" ]] && continue
+        rm_args+=" '$file'"
+        n=$((n + 1))
+      done <<<"$to_delete"
+      if [[ "$n" -gt 0 ]]; then
+        "${SSH[@]}" "docker exec '$HERMES_CONTAINER' sh -lc 'rm -f$rm_args'" >/dev/null 2>&1 || true
+        total=$((total + n))
+        echo "→ Backups getrimmt: ${target}.bak-${suffix}-* — $n alt entfernt (letzte $TRIM_KEEP bleiben)"
+      fi
+    fi
+  done
+  return 0
+}
+
 # --- 2) Backup ---------------------------------------------------------------
 echo "→ Backup der aktuellen config.yaml"
 "${SSH[@]}" "docker exec '$HERMES_CONTAINER' sh -lc 'cp -a $CONFIG_IN_CONTAINER $CONFIG_IN_CONTAINER.bak-hestia-\$(date +%s)'"
@@ -985,6 +1022,8 @@ main()
 PY
 
 PROFILES_APPLIED=0
+# Profil-Dateien für die Backup-Rotation am Ende (trim_backups).
+TRIM_PROFILE_TARGETS=""
 
 # auxiliary (Vision) gilt global für den Multiplexer: der Block aus der SOT
 # wird in JEDE Profil-config.yaml (/opt/data/profiles/*/config.yaml) tiefge-
@@ -1063,6 +1102,10 @@ for P_NAME in $KNOWN; do
     echo "⚠ Profil '$P_NAME' übersprungen: $P_CONFIG nicht gefunden"
     continue
   fi
+  # Für die Backup-Rotation am Ende merken (nur nach erfolgreichem Apply trimmen).
+  TRIM_PROFILE_TARGETS+="$P_CONFIG
+$P_ENV
+"
 
   # auxiliary (Vision) — in jedes Profil, unabhängig von der SOT.
   if [[ "$VISION_PATCH" != "{}" ]]; then
@@ -1181,6 +1224,19 @@ else
       echo "  ⚠ API-Server $API_HOST:$API_PORT nicht erreichbar (nur Hinweis — Apply bleibt erfolgreich)"
     fi
   fi
+fi
+
+# --- 7b) Backups trimmen (nur nach erfolgreichem Check + Neustart/Health) ----
+# Hier ist der Apply durch: config check ok, Hermes läuft (ggf. frisch gestartet).
+# Erst jetzt dürfen alte Backups weg — vorher bestünde die Gefahr, genau das
+# Backup zu löschen, das ein Rollback bräuchte.
+trim_backups "$CONFIG_IN_CONTAINER"
+trim_backups "$ENV_IN_CONTAINER"
+if [[ -n "$TRIM_PROFILE_TARGETS" ]]; then
+  while IFS= read -r P_TRIM; do
+    [[ -z "$P_TRIM" ]] && continue
+    trim_backups "$P_TRIM"
+  done <<<"$TRIM_PROFILE_TARGETS"
 fi
 
 # --- 8) Zusammenfassung ------------------------------------------------------
