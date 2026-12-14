@@ -10,6 +10,17 @@ fallback_providers:
     model: deepseek-v4.1-flash
   - provider: opencode-go
     model: longcat-2.5-preview-free
+mcp_servers:
+  notion:
+    type: http
+    url: "https://mcp.notion.com/mcp"
+    auth: oauth
+  super-productivity:
+    type: http
+    url: "https://mcp-superproductivity.mueller-nas.de/mcp"
+    headers:
+      Accept: application/json
+      Authorization: "Bearer ${env:SUPER_PRODUCTIVITY_TOKEN}"
 platform_toolsets:
   api_server:
     - mcp-notion

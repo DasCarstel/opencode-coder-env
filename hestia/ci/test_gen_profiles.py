@@ -5,11 +5,14 @@ Abgedeckt:
   1. Namenszuordnung: 7 nicht-ausgeschlossene Workspaces → 7 Profile,
      grafana/svelte ausgeschlossen (Exclude matcht Pfad UND Basename).
   2. Override: minijob → "mueller-connect" mit mcp-ocis-muellerconnect als
-     Toolset, obwohl der Workspace KEINE mcp-Sektion hat (→ kein
-     mcp_servers-Block); "general/health" → "health".
-  3. Registry-Auflösung: nur in mcp-servers.yaml bekannte Server landen im
-     mcp_servers-Block; unbekannte (ocis → ocis-private) nur als Toolset.
-     cleve bekommt ssh-mcp-cleve statt ssh-mcp (mcp_map).
+     Toolset UND definiertem Server (obwohl der Workspace KEINE mcp-Sektion
+     hat); "general/health" → "health".
+  3. Registry-Auflösung: Bestands-Server (u. a. ocis-private) werden im
+     mcp_servers-Block definiert; cleve bekommt ssh-mcp-cleve statt ssh-mcp
+     (mcp_map); unbekannte Server (im Fake-Repo) nur als Toolset.
+  3b. env_map: oCIS-Env-KEYS (OCIS_MCP_APP_TOKEN_USER/_VALUE) bleiben als
+     Keys erhalten, die ${env:…}-Werte zeigen auf OCIS_<scope>_USER/_TOKEN;
+     die Abbildung steht als Kommentar im Config-Header.
   4. Keine Secrets: Registry + generierte Configs enthalten keine Tokens —
      nur ${env:NAME}-Referenzen und run.sh-Wrapper-Pfade.
   5. Determinismus: zwei Läufe → byte-identisch.
@@ -114,8 +117,21 @@ def main():
           gp.yaml_dump(conf) in mc["config.yaml"] and
           conf["platform_toolsets"]["api_server"] and "mcp-ocis-muellerconnect"
           in conf["platform_toolsets"]["api_server"])
-    check("Override: minijob ohne mcp-Sektion → kein mcp_servers-Block",
-          "mcp_servers" not in conf, sorted(conf))
+    mc_servers = conf.get("mcp_servers") or {}
+    check("Override: minijob ohne mcp-Sektion → mcp_servers definiert "
+          "ocis-muellerconnect",
+          set(mc_servers) == {"ocis-muellerconnect"} and
+          gp.yaml_dump(conf) in mc["config.yaml"], sorted(mc_servers))
+    check("env_map (mueller-connect): Env-KEYS der Live-Definition bleiben, "
+          "Werte → OCIS_MUELLERCONNECT_*",
+          list(mc_servers["ocis-muellerconnect"]["env"]) ==
+          ["OCIS_MCP_OCIS_URL", "OCIS_MCP_APP_TOKEN_USER",
+           "OCIS_MCP_APP_TOKEN_VALUE"]
+          and mc_servers["ocis-muellerconnect"]["env"][
+              "OCIS_MCP_APP_TOKEN_USER"] == "${env:OCIS_MUELLERCONNECT_USER}"
+          and mc_servers["ocis-muellerconnect"]["env"][
+              "OCIS_MCP_APP_TOKEN_VALUE"] == "${env:OCIS_MUELLERCONNECT_TOKEN}"
+          and "Env-Abbildung" in mc["config.yaml"])
     check("Modell-Defaults aus profiles.yaml (model + fallback_providers)",
           conf["model"] == {"provider": "opencode-go", "default": "beam-contributor"}
           and conf["fallback_providers"][0] ==
@@ -127,15 +143,24 @@ def main():
           ["platform_toolsets"]["api_server"])
 
     sm = gp.yaml_load(profiles["server-management"]["config.yaml"].split("\n\n", 1)[1])
-    check("Registry: 4 neue Server in server-management aufgelöst (ssh-mcp, "
-          "homarr, authentik, unifi)",
+    check("Registry: 5 Server in server-management aufgelöst (ssh-mcp, "
+          "homarr, authentik, unifi, ocis-private)",
           set(sm.get("mcp_servers", {})) ==
-          {"ssh-mcp", "homarr", "authentik", "unifi"}, sorted(sm.get("mcp_servers", {})))
-    check("Registry-Auflösung: ocis nicht in Registry → nur Toolset "
-          "(mcp-ocis-private, kein mcp_servers-Eintrag)",
-          "mcp-ocis-private" in sm["platform_toolsets"]["api_server"]
-          and "ocis" not in sm.get("mcp_servers", {})
-          and "ocis-private" not in sm.get("mcp_servers", {}))
+          {"ssh-mcp", "homarr", "authentik", "unifi", "ocis-private"},
+          sorted(sm.get("mcp_servers", {})))
+    check("env_map (server-management): ocis-private Env-KEYS unverändert, "
+          "Werte → OCIS_PRIVATE_*",
+          list(sm["mcp_servers"]["ocis-private"]["env"]) ==
+          ["OCIS_MCP_OCIS_URL", "OCIS_MCP_APP_TOKEN_USER",
+           "OCIS_MCP_APP_TOKEN_VALUE"]
+          and sm["mcp_servers"]["ocis-private"]["env"][
+              "OCIS_MCP_APP_TOKEN_USER"] == "${env:OCIS_PRIVATE_USER}"
+          and sm["mcp_servers"]["ocis-private"]["env"][
+              "OCIS_MCP_APP_TOKEN_VALUE"] == "${env:OCIS_PRIVATE_TOKEN}"
+          and "Env-Abbildung" in profiles["server-management"]["config.yaml"])
+    check("mcp_map (ocis → ocis-private): definiertes Server + Toolset",
+          "ocis-private" in sm.get("mcp_servers", {})
+          and "mcp-ocis-private" in sm["platform_toolsets"]["api_server"])
     cl = gp.yaml_load(profiles["cleve"]["config.yaml"].split("\n\n", 1)[1])
     check("mcp_map (cleve): ssh-mcp → ssh-mcp-cleve",
           "ssh-mcp-cleve" in cl.get("mcp_servers", {})
@@ -166,6 +191,12 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         root = _make_fake_repo(tmp)
         first = gp.build_profiles(root)
+        srv_conf = gp.yaml_load(
+            first["srv"]["config.yaml"].split("\n\n", 1)[1])
+        check("Registry-Auflösung (Fake-Repo): unbekannter Server "
+              "(ocis → ocis-private) → nur Toolset, kein mcp_servers-Eintrag",
+              "mcp-ocis-private" in srv_conf["platform_toolsets"]["api_server"]
+              and "ocis-private" not in srv_conf.get("mcp_servers", {}))
         # Generieren in das Fake-Repo: build_profiles(root) liest Workspaces,
         # profiles.yaml und mcp-servers.yaml aus dem übergebenen Root.
         base = os.path.join(root, "hermes", "profiles")
@@ -212,9 +243,9 @@ def main():
     # ── 8: Mini-YAML ────────────────────────────────────────────────────────
     check("Mini-YAML: führendes '@' wird gequoted (YAML-Indikator)",
           gp._emit_scalar("@sylphx/anymd@8.5.1") == '"@sylphx/anymd@8.5.1"')
-    check("Mini-YAML: Registry-Datei parsebar mit erwarteten 7 Einträgen "
-          "(6 logische Server + ssh-mcp-cleve)",
-          len(gp.load_registry(REPO_ROOT)) == 7)
+    check("Mini-YAML: Registry-Datei parsebar mit erwarteten 15 Einträgen "
+          "(7 Wrapper-/Neu-Server + 8 Bestands-Server)",
+          len(gp.load_registry(REPO_ROOT)) == 15)
     check("Mini-YAML: Rundtrip profiles.yaml",
           gp.yaml_dump(gp.yaml_load(open(
               os.path.join(REPO_ROOT, "hermes", "profiles.yaml"),

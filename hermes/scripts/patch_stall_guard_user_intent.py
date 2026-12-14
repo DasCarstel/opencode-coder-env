@@ -28,6 +28,8 @@ TARGET = pathlib.Path(
 )
 
 IMPORT_ANCHOR = "import logging\n"
+# Hinweis: turn_final_response.py importiert `Any` bereits selbst
+# ("from typing import Any, Callable, ..." direkt nach "import logging").
 IMPORT_NEW = "import logging\nimport os\nimport re\n"
 
 DEF_ANCHOR = "def finish_text_response("
@@ -38,7 +40,7 @@ HELPER = '''# Deutsch: Absicht des Nutzers statt Formulierung des Modells. Wenn 
 _USER_ACTION_RE = re.compile(
     r"\\b(?:"
     r"trag|eintrag|logg|speicher|erfass|notier|buch|hol|such"
-    r"|erg(?:\\u00e4|ae)nz|aktualisier|leg|f(?:\\u00fc|ue)g|mach|starte|setz"
+    r"|erg(?:\\u00e4|ae)nz|aktualisier|leg|f(?:\\u00fc|ue)g|mach|starte|setz|schalt"
     r"|(?:\\u00f6|oe)ffne|pr(?:\\u00fc|ue)f|schau|versuch|korrigier|l(?:\\u00f6|oe)sch"
     r"|schick|send|zeig|nenn|berechn|erstell|anleg|wiederhol|nochmal|erneut"
     r"|erledig|k(?:\\u00fc|ue)mmer|bearbeit|eingeb|einpfleg|hinterleg|vorbereit"
@@ -53,14 +55,27 @@ _USER_ACTION_RE = re.compile(
 _STALL_NUDGE_CAP = max(1, int(os.getenv("HERMES_STALL_NUDGE_CAP", "4")))
 
 
-def user_requested_action(user_message: str | None) -> bool:
+def user_requested_action(user_message: Any) -> bool:
     """True, wenn die Nutzer-Nachricht eine Handlung verlangt (deutsch).
 
     Interne Aufgaben (Follow-up-Vorschlaege "### Task: Predict ...", Verdichtungs-
     Zusammenfassungen, Systemzeilen) sind KEINE Nutzer-Absicht: sie wuerden den
     Agenten sonst dazu bringen, eine fremde Aufgabe auszufuehren.
+
+    Akzeptiert auch OpenAI-Multimodal-Nachrichten (Liste aus Text-/Bild-Teilen);
+    dann zaehlen nur die Text-Teile. Alles andere fällt auf ``str(...)`` zurueck.
     """
-    text = (user_message or "").strip()
+    if user_message is None:
+        text = ""
+    elif isinstance(user_message, list):
+        text = " ".join(
+            part.get("text", "")
+            for part in user_message
+            if isinstance(part, dict) and part.get("type") in (None, "text")
+        )
+    else:
+        text = str(user_message)
+    text = text.strip()
     if not text or text.startswith("[System:"):
         return False
     if len(text) > 800 or text.startswith("#") or "### Task:" in text:

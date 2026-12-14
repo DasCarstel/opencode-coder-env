@@ -10,23 +10,81 @@
 #     Profils — nie aus dieser Datei.
 #   - stdio-Server mit Secret laufen über /opt/data/<name>/run.sh (Wrapper-
 #     Muster wie /opt/data/picnic/run.sh und /opt/data/yazio/run.sh; das .env
-#     liegt daneben im Volume, nie hier.
+#     liegt daneben im Volume, nie hier) ODER — wie die oCIS-Server — über
+#     ${env:…}-Referenzen in env (die Hermes-Laufzeit interpoliert diese aus
+#     /opt/data/.env bzw. dem .env des Profils; die Env-KEYS entsprechen 1:1
+#     der Live-Definition, nur die Secret-WERTE sind als Referenz ausgelagert).
 #
 # Verbraucher:
 #   - hestia/ci/apply-hermes.sh (Schritt 4c, merge_mcp_registry): merge ADDITIV
 #     in die mcp_servers-Sektion der Live-/opt/data/config.yaml — neue Server
 #     kommen dazu, gleichnamige werden komplett ersetzt, bestehende Server
-#     bleiben unangetastet, es wird NICHTS entfernt.
+#     bleiben unangetastet, es wird NICHTS entfernt. Bestands-Einträge hier
+#     müssen deshalb semantisch 1:1 zur Live-config.yaml passen (gleicher
+#     command, gleiche args, gleiche Env-KEYS); nur Secret-WERTE sind durch
+#     ${env:NAME}-Referenzen ersetzt.
 #   - hermes/scripts/gen-profiles.py (stdlib-Mini-YAML): löst daraus die
-#     mcp_servers-Blöcke der generierten Profile hermes/profiles/<name>/.
+#     mcp_servers-Blöcke der generierten Profile hermes/profiles/<name>/
+#     (inkl. Env-Namensabbildung aus profiles.yaml → env_map).
 #
-# Die 11 BESTANDS-Server der Live-config.yaml (bons, super-productivity,
-# homeassistant, ocis-private, ocis-muellerconnect, notion, spotify,
-# google-calendar, yazio, picnic, opengym) stehen hier bewusst NICHT — sie
-# bleiben in der Live-config.yaml unangetastet und tauchen in den generierten
-# Profilen nur als mcp-<name>-Toolset auf.
+# BESTANDS-Server der Live-config.yaml: von den 11 stehen hier die 8, die
+# generierte Profile tatsächlich brauchen (super-productivity, homeassistant,
+# ocis-private, ocis-muellerconnect, notion, yazio, picnic, opengym) —
+# Definition 1:1 aus der Live-config.yaml übernommen, Secrets als ${env:…}.
+# Bewusst AUSGESPARTE (kein generiertes Profil referenziert sie; eine
+# Aufnahme würde die Live-Einträge mit ${env:…}-Platzhaltern überschreiben,
+# deren Variablen in /opt/data/.env fehlen → Live-Betriebsrisiko):
+#   - bons          (Bearer-Token, kein BONS_* in /opt/data/.env)
+#   - spotify       (kein Profil; Live-Eintrag bleibt unangetastet)
+#   - google-calendar (kein Profil; Live-Eintrag bleibt unangetastet)
 
 servers:
+  super-productivity:
+    type: http
+    url: https://mcp-superproductivity.mueller-nas.de/mcp
+    headers:
+      Accept: application/json
+      Authorization: "Bearer ${env:SUPER_PRODUCTIVITY_TOKEN}"
+  homeassistant:
+    type: http
+    url: https://intern-homeassistant.mueller-nas.de/api/mcp
+    headers:
+      Accept: application/json
+      Authorization: "Bearer ${env:HA_LLA_TOKEN}"
+  ocis-private:
+    type: stdio
+    command: ocis-mcp-server
+    env:
+      OCIS_MCP_OCIS_URL: https://opencloud.mueller-nas.de
+      OCIS_MCP_APP_TOKEN_USER: "${env:OCIS_PRIVATE_USER}"
+      OCIS_MCP_APP_TOKEN_VALUE: "${env:OCIS_PRIVATE_TOKEN}"
+  ocis-muellerconnect:
+    type: stdio
+    command: ocis-mcp-server
+    env:
+      OCIS_MCP_OCIS_URL: https://opencloud.mueller-nas.de
+      OCIS_MCP_APP_TOKEN_USER: "${env:OCIS_MUELLERCONNECT_USER}"
+      OCIS_MCP_APP_TOKEN_VALUE: "${env:OCIS_MUELLERCONNECT_TOKEN}"
+  notion:
+    type: http
+    url: https://mcp.notion.com/mcp
+    auth: oauth
+  yazio:
+    command: /opt/data/yazio/run.sh
+    connect_timeout: 20.0
+    enabled: true
+    elicitation:
+      enabled: true
+  picnic:
+    command: /opt/data/picnic/run.sh
+    connect_timeout: 20.0
+    enabled: true
+  opengym:
+    type: http
+    url: https://gym.mueller-nas.de/mcp
+    headers:
+      Accept: application/json
+      Authorization: "Bearer ${env:OPENGYM_TOKEN}"
   ssh-mcp:
     type: stdio
     # Docker-Host-Variante (config-full.toml), wie in

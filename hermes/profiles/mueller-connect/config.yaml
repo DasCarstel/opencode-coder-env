@@ -1,6 +1,7 @@
 # GENERIERT von hermes/scripts/gen-profiles.py — Änderungen werden beim nächsten Lauf überschrieben
 # Quelle: workspaces/minijob (opencode.json + AGENTS.md) + hermes/mcp-servers.yaml + hermes/profiles.yaml
 # Skills des Workspaces (Enable-Pfade; Hermes-'skills' kennt nur 'disabled', daher hier nur dokumentiert): (keine)
+# Env-Abbildung (Server-Env-KEY → .env-Variable): ocis-muellerconnect: OCIS_MCP_APP_TOKEN_USER ← OCIS_MUELLERCONNECT_USER, OCIS_MCP_APP_TOKEN_VALUE ← OCIS_MUELLERCONNECT_TOKEN
 
 model:
   provider: opencode-go
@@ -10,6 +11,14 @@ fallback_providers:
     model: deepseek-v4.1-flash
   - provider: opencode-go
     model: longcat-2.5-preview-free
+mcp_servers:
+  ocis-muellerconnect:
+    type: stdio
+    command: ocis-mcp-server
+    env:
+      OCIS_MCP_OCIS_URL: "https://opencloud.mueller-nas.de"
+      OCIS_MCP_APP_TOKEN_USER: "${env:OCIS_MUELLERCONNECT_USER}"
+      OCIS_MCP_APP_TOKEN_VALUE: "${env:OCIS_MUELLERCONNECT_TOKEN}"
 platform_toolsets:
   api_server:
     - mcp-ocis-muellerconnect

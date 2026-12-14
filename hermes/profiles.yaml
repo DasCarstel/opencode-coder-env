@@ -25,6 +25,25 @@ models:
 mcp_map:
   ocis: ocis-private
 
+# Explizite Env-Namensabbildung für generierte Profile:
+#   Server-Name → { Env-KEY der Server-Definition → Variablenname im
+#                   Profil-.env / /opt/data/.env, der den Wert liefert }.
+#
+# Hintergrund (oCIS-Fall): die Live-Definition von ocis-private/
+# ocis-muellerconnect übergibt dem Prozess die Env-KEYS
+# OCIS_MCP_APP_TOKEN_USER / OCIS_MCP_APP_TOKEN_VALUE; die .envs führen die
+# Werte aber unter OCIS_<scope>_USER / OCIS_<scope>_TOKEN. Der Generator
+# übersetzt deshalb die ${env:…}-Platzhalter der Registry (Schlüssel der
+# Server-Definition bleibt unverändert — der Merge in die Live-Config bleibt
+# semantisch identisch): Wert "${env:X}" wird zu "${env:env_map[KEY]}".
+env_map:
+  ocis-private:
+    OCIS_MCP_APP_TOKEN_USER: OCIS_PRIVATE_USER
+    OCIS_MCP_APP_TOKEN_VALUE: OCIS_PRIVATE_TOKEN
+  ocis-muellerconnect:
+    OCIS_MCP_APP_TOKEN_USER: OCIS_MUELLERCONNECT_USER
+    OCIS_MCP_APP_TOKEN_VALUE: OCIS_MUELLERCONNECT_TOKEN
+
 # Workspace-bezogene Overrides. Keys: relativer Pfad unter workspaces/ oder
 # Basename — es gewinnt der erste Treffer in dieser Reihenfolge.
 #   name     → Profilname (Default: Basename des Workspace-Verzeichnisses)

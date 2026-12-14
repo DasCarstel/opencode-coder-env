@@ -12,11 +12,19 @@ Erzeugt (nur in hermes/profiles/, niemals in der SOT):
   - hermes/profiles/<name>/AGENTS.md    — Marker + Kopie der Workspace-AGENTS.md
     (kein SOUL.md-Ersatz — die Persona bleibt manuell)
 
-Bestands-MCP-Server, die NICHT in der Registry stehen (bons,
-super-productivity, homeassistant, ocis-private, ocis-muellerconnect, notion,
-spotify, google-calendar, yazio, picnic, opengym), bleiben in der Live-
-config.yaml unangetastet und erscheinen in den Profilen nur als
-mcp-<name>-Toolset auf dem api_server.
+Bestands-MCP-Server (super-productivity, homeassistant, ocis-private,
+ocis-muellerconnect, notion, yazio, picnic, opengym) stehen in der Registry
+und werden pro Profil aufgelöst — nur die Server, die der Workspace laut
+opencode.json/profiles.yaml braucht. bons, spotify und google-calendar
+stehen bewusst NICHT in der Registry (kein generiertes Profil braucht sie)
+und erscheinen daher — falls referenziert — nur als mcp-<name>-Toolset auf
+dem api_server.
+
+Die ${env:…}-Platzhalter der Registry werden pro Profil über die env_map
+aus profiles.yaml auf die tatsächlichen .env-Variablennamen abgebildet
+(oCIS-Fall: Env-KEYS OCIS_MCP_APP_TOKEN_USER/_VALUE bleiben unverändert,
+die Werte zeigen auf OCIS_<scope>_USER/_TOKEN) und im Config-Header
+dokumentiert.
 
 Aufruf:
     python3 hermes/scripts/gen-profiles.py          # (neu) generieren
@@ -204,6 +212,7 @@ def yaml_load(text):
 _PLAIN_UNSAFE_START = "@#&*!|>%?*'\"`{}[],-:"
 _BOOL_RE = re.compile(r"(?i)^(true|false|null|yes|no|on|off|~)$")
 _NUM_RE = re.compile(r"^[+-]?(\d[\d_]*(\.\d*)?([eE][+-]?\d+)?|\.\d+([eE][+-]?\d+)?)$")
+_FLOAT_RE = re.compile(r"^-?\d+\.\d+([eE][+-]?\d+)?$")
 
 
 def _plain_ok(s):
@@ -227,6 +236,12 @@ def _emit_scalar(value):
         return str(value)
     s = str(value)
     if _plain_ok(s):
+        return s
+    if _FLOAT_RE.match(s):
+        # Gleitkomma-Strings (z. B. connect_timeout "20.0" aus der Registry —
+        # im Mini-Reader als String gelesen) als YAML-Zahl ausgeben, damit der
+        # Typ der Live-Definition (float) erhalten bleibt. Int-ähnliche
+        # Strings ("1") bleiben quoted und damit Strings.
         return s
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
@@ -310,6 +325,47 @@ def _split_model(spec, model_key="model"):
     return {"provider": provider, model_key: model or provider}
 
 
+def _copy_entry(value):
+    """Tiefkopie eines Registry-Eintrags (nur dict/list/str/bool/float)."""
+    if isinstance(value, dict):
+        return {k: _copy_entry(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_copy_entry(v) for v in value]
+    return value
+
+
+_ENV_REF_RE = re.compile(r"^\$\{env:([^}]+)\}$")
+
+
+def _apply_env_map(entry, mapping):
+    """Setzt ${env:…}-Werte in env gemäß profiles.yaml env_map.
+
+    mapping: Env-KEY der Server-Definition → Variablenname im Profil-.env.
+    Für jeden abgebildeten KEY wird der Wert auf den Platzhalter
+    "${env:<Mapping-Ziel>}" gesetzt (identisch zur Registry, wenn die
+    Registry bereits den .env-Namen referenziert). Env-KEYS und alle
+    übrigen Felder bleiben unverändert — der Merge in die Live-config.yaml
+    bleibt semantisch identisch. Rückgabe: Liste der Abbildungen
+    [(Env-KEY, .env-Variable)] für die Header-Dokumentation.
+    """
+    if not mapping:
+        return []
+    env = entry.get("env")
+    if not isinstance(env, dict):
+        return []
+    applied = []
+    for key in list(env):
+        source = mapping.get(key)
+        if not source:
+            continue
+        env[key] = "${env:" + str(source) + "}"
+        applied.append((key, str(source)))
+    return applied
+
+
+_ENV_REF_RE = re.compile(r"^\$\{env:([^}]+)\}$")
+
+
 def build_profiles(repo_root=REPO_ROOT):
     """dict Profilname → {'config.yaml': text, 'AGENTS.md': text} (deterministisch)."""
     rules_path = os.path.join(repo_root, "hermes", "profiles.yaml")
@@ -323,6 +379,7 @@ def build_profiles(repo_root=REPO_ROOT):
     default_model = models.get("default") or DEFAULT_MODEL
     fallback = [_split_model(m) for m in (models.get("fallback") or [])]
     global_map = dict(rules.get("mcp_map") or {})
+    env_map_rules = rules.get("env_map") or {}
     overrides = rules.get("overrides") or {}
 
     ws_root = os.path.join(repo_root, "workspaces")
@@ -357,10 +414,16 @@ def build_profiles(repo_root=REPO_ROOT):
 
         mcp_servers = {}
         toolsets = []
+        env_map_used = {}  # Server → [(Env-KEY, .env-Variable)] — Header-Doku
         for server in server_names:
             resolved = cmap.get(server, server)
             if resolved in registry:
-                mcp_servers[resolved] = registry[resolved]
+                entry = _copy_entry(registry[resolved])
+                applied = _apply_env_map(
+                    entry, env_map_rules.get(resolved) or {})
+                mcp_servers[resolved] = entry
+                if applied:
+                    env_map_used[resolved] = applied
             ts = "mcp-" + resolved
             if ts not in toolsets:
                 toolsets.append(ts)
@@ -384,15 +447,22 @@ def build_profiles(repo_root=REPO_ROOT):
             conf["mcp_servers"] = mcp_servers
         conf["platform_toolsets"] = {"api_server": toolsets}
 
-        header = "\n".join([
+        header_lines = [
             GENERATED_MARKER,
             f"# Quelle: workspaces/{ws_rel} (opencode.json + AGENTS.md) "
             "+ hermes/mcp-servers.yaml + hermes/profiles.yaml",
             "# Skills des Workspaces (Enable-Pfade; Hermes-'skills' kennt nur "
             "'disabled', daher hier nur dokumentiert): "
             + (", ".join(skills) if skills else "(keine)"),
-        ])
-        config_text = header + "\n\n" + yaml_dump(conf)
+        ]
+        if env_map_used:
+            header_lines.append(
+                "# Env-Abbildung (Server-Env-KEY → .env-Variable): "
+                + "; ".join(
+                    srv + ": " + ", ".join(key + " ← " + name
+                                           for key, name in pairs)
+                    for srv, pairs in env_map_used.items()))
+        config_text = "\n".join(header_lines) + "\n\n" + yaml_dump(conf)
 
         agents_path = os.path.join(path, "AGENTS.md")
         if not os.path.isfile(agents_path):

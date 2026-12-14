@@ -1,6 +1,7 @@
 # GENERIERT von hermes/scripts/gen-profiles.py — Änderungen werden beim nächsten Lauf überschrieben
 # Quelle: workspaces/tabletten (opencode.json + AGENTS.md) + hermes/mcp-servers.yaml + hermes/profiles.yaml
 # Skills des Workspaces (Enable-Pfade; Hermes-'skills' kennt nur 'disabled', daher hier nur dokumentiert): obsidian, tabletten
+# Env-Abbildung (Server-Env-KEY → .env-Variable): ocis-private: OCIS_MCP_APP_TOKEN_USER ← OCIS_PRIVATE_USER, OCIS_MCP_APP_TOKEN_VALUE ← OCIS_PRIVATE_TOKEN
 
 model:
   provider: opencode-go
@@ -11,6 +12,13 @@ fallback_providers:
   - provider: opencode-go
     model: longcat-2.5-preview-free
 mcp_servers:
+  ocis-private:
+    type: stdio
+    command: ocis-mcp-server
+    env:
+      OCIS_MCP_OCIS_URL: "https://opencloud.mueller-nas.de"
+      OCIS_MCP_APP_TOKEN_USER: "${env:OCIS_PRIVATE_USER}"
+      OCIS_MCP_APP_TOKEN_VALUE: "${env:OCIS_PRIVATE_TOKEN}"
   pdf:
     type: stdio
     command: npx

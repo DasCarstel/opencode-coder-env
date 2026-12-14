@@ -10,6 +10,23 @@ fallback_providers:
     model: deepseek-v4.1-flash
   - provider: opencode-go
     model: longcat-2.5-preview-free
+mcp_servers:
+  picnic:
+    command: /opt/data/picnic/run.sh
+    connect_timeout: 20.0
+    enabled: true
+  opengym:
+    type: http
+    url: "https://gym.mueller-nas.de/mcp"
+    headers:
+      Accept: application/json
+      Authorization: "Bearer ${env:OPENGYM_TOKEN}"
+  yazio:
+    command: /opt/data/yazio/run.sh
+    connect_timeout: 20.0
+    enabled: true
+    elicitation:
+      enabled: true
 platform_toolsets:
   api_server:
     - mcp-picnic
