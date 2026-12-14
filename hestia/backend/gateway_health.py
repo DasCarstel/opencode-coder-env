@@ -6,9 +6,15 @@ die Modell-Aliase aller Dienste. Dieses Modul liefert die Payload für
 GET /api/gateway/health:
 
   1. Health:   GET /health/liveliness + /health/readiness (key-frei, 200 = ok)
-  2. Modelle:  GET /v1/models mit Virtual-Key (Env GATEWAY_API_KEY, Alias
-               "hestia-probe") — fehlt der Key oder lehnt das Gateway ab (401),
-               bleibt models=null (Panel zeigt "—").
+  2. Modelle:  GET /model/info mit Virtual-Key (Env GATEWAY_API_KEY, Alias
+               "hestia-probe") — liefert model_name + Upstream-Mapping
+               (litellm_params.model) + api_base je konfiguriertem Alias.
+               Wildcard-Routen expandieren auf den kompletten Upstream-Katalog
+               (>200 IDs) — _keep_configured() reduziert auf die echten
+               model_list-Einträge (ki-* oder harte Liste GATEWAY_MODELS).
+               Fallback: GET /v1/models (nur Namen), dann Env GATEWAY_MODELS.
+               Fehlt der Key oder lehnt das Gateway ab (401), bleibt
+               models=null (Panel zeigt "—").
   3. Nutzung:  Read-only-Queries auf LiteLLM_SpendLogs der LiteLLM-Postgres
                (Port 5433 von außen — 5432 ist durch yazio-postgres belegt!).
                DSN via Env GATEWAY_DB_DSN (Rolle hestia_ro). Fehlt die DSN oder
@@ -28,6 +34,8 @@ import urllib.request
 GATEWAY_BASE = (os.environ.get("GATEWAY_BASE") or "http://10.0.10.10:4000").rstrip("/")
 GATEWAY_API_KEY = (os.environ.get("GATEWAY_API_KEY") or "").strip()
 GATEWAY_DB_DSN = (os.environ.get("GATEWAY_DB_DSN") or "").strip()
+GATEWAY_MODELS = [s.strip() for s in
+                  (os.environ.get("GATEWAY_MODELS") or "").split(",") if s.strip()]
 
 HTTP_TIMEOUT = 4          # s — Health-Checks + /v1/models
 HEALTH_PING_TIMEOUT = 2   # s — schneller Single-Check für /api/health
@@ -84,22 +92,83 @@ def quick_up() -> bool:
     return status == 200
 
 
-def models() -> dict | None:
-    """Modell-Aliase des Gateways (GET /v1/models, Bearer-Key). None ohne Key."""
-    if not GATEWAY_API_KEY:
-        return None
-    status, body = _get(GATEWAY_BASE + "/v1/models", HTTP_TIMEOUT,
+def _keep_configured(name: str) -> bool:
+    """Filtert Wildcard-Expansion raus: nur echte model_list-Einträge.
+
+    Ohne Env GATEWAY_MODELS gilt das Präfix "ki-" (der LiteLLM-Wildcard-Catch-All
+    "*" bläht /model/info und /v1/models sonst auf >200 Upstream-IDs auf).
+    """
+    if GATEWAY_MODELS:
+        return name in GATEWAY_MODELS
+    return name.startswith("ki-")
+
+
+def _model_info() -> list[dict] | None:
+    """GET /model/info (Bearer-Key) → [{name, upstream, api_base}]. None bei Fehler."""
+    status, body = _get(GATEWAY_BASE + "/model/info", HTTP_TIMEOUT,
                         headers={"Authorization": f"Bearer {GATEWAY_API_KEY}"})
     if status != 200:
-        return {"ok": False, "count": None, "models": [],
-                "error": f"HTTP {status}" if status else (body[:120] or "unreachable")}
+        return None
     try:
         data = json.loads(body or "{}")
-        ids = sorted({str(m.get("id") or "") for m in data.get("data") or []
-                      if m.get("id")})
-        return {"ok": True, "count": len(ids), "models": ids, "error": None}
-    except Exception as e:  # noqa: BLE001 — kaputtes JSON darf nie crashen
-        return {"ok": False, "count": None, "models": [], "error": f"Antwort unlesbar: {e}"}
+        out = []
+        for entry in data.get("data") or []:
+            name = str(entry.get("model_name") or "")
+            params = entry.get("litellm_params") or {}
+            out.append({"name": name,
+                        "upstream": str(params.get("model") or ""),
+                        "api_base": str(params.get("api_base") or "")})
+        return out or None
+    except Exception:  # noqa: BLE001 — kaputtes JSON → Fallback /v1/models
+        return None
+
+
+def models() -> dict | None:
+    """Konfigurierte Modell-Aliase des Gateways, gerne mit Upstream-Mapping.
+
+    Quelle 1: GET /model/info (Virtual-Key, funktioniert) — model_name +
+    litellm_params.model (Upstream) + api_base. Quelle 2: GET /v1/models
+    (nur Namen). Beide Antworten enthalten bei Wildcard-Routen den kompletten
+    Upstream-Katalog (>200 IDs) — _keep_configured() reduziert auf die echten
+    model_list-Einträge. Quelle 3: harte Liste aus Env GATEWAY_MODELS.
+    None ohne Key.
+    """
+    if not GATEWAY_API_KEY:
+        return None
+
+    # Quelle 1: /model/info — mit Upstream-Ziel und api_base
+    entries = _model_info()
+    if entries is not None:
+        kept = [e for e in entries if _keep_configured(e["name"])]
+        if kept:
+            kept.sort(key=lambda e: e["name"])
+            return {"ok": True, "count": len(kept), "models": kept,
+                    "source": "model/info", "error": None}
+
+    # Quelle 2: /v1/models — nur Namen
+    status, body = _get(GATEWAY_BASE + "/v1/models", HTTP_TIMEOUT,
+                        headers={"Authorization": f"Bearer {GATEWAY_API_KEY}"})
+    if status == 200:
+        try:
+            data = json.loads(body or "{}")
+            names = sorted({str(m.get("id") or "") for m in data.get("data") or []
+                            if m.get("id") and _keep_configured(str(m.get("id")))})
+            return {"ok": True, "count": len(names),
+                    "models": [{"name": n, "upstream": "", "api_base": ""}
+                               for n in names],
+                    "source": "/v1/models", "error": None}
+        except Exception as e:  # noqa: BLE001 — kaputtes JSON darf nie crashen
+            last_error = f"Antwort unlesbar: {e}"
+    else:
+        last_error = f"HTTP {status}" if status else (body[:120] or "unreachable")
+
+    # Quelle 3: harte Liste aus Env (Gateway antwortet gar nicht brauchbar)
+    if GATEWAY_MODELS:
+        return {"ok": True, "count": len(GATEWAY_MODELS),
+                "models": [{"name": n, "upstream": "", "api_base": ""}
+                           for n in GATEWAY_MODELS],
+                "source": "env:GATEWAY_MODELS", "error": None}
+    return {"ok": False, "count": None, "models": [], "error": last_error}
 
 
 def _usage_rows(conn) -> dict:

@@ -998,6 +998,8 @@ async function loadWardrobe() {
 // pollt trotzdem minutengleich wie alle anderen Tabs.
 let gateway = $state(null)
 let gatewayError = $state(null)
+// Angehefteter Modell-Chip (Klick toggelt; Hover zeigt Detail-Tooltip ohnehin)
+let gwOpen = $state(null)
 
 async function loadGateway() {
   try {
@@ -1018,6 +1020,28 @@ function gwMoney(v) {
   const n = Number(v)
   if (v == null || !Number.isFinite(n)) return '—'
   return '$' + n.toFixed(4)
+}
+
+// LiteLLM-Provider-Präfix "openai/" ist nur ein Intern-Alias (OpenAI-kompatible
+// API) — fürs Panel den nackten Upstream-Namen zeigen.
+function gwStripUpstream(u) {
+  const s = String(u || '')
+  return s.replace(/^openai\//, '') || s || '—'
+}
+
+// Provider-Label aus der api_base des Upstreams (Host, mit freundlichem Namen).
+function gwProvider(base) {
+  let host = ''
+  try { host = new URL(String(base || '')).host } catch { host = '' }
+  if (!host) return '—'
+  if (host === 'opencode.ai') return 'OpenCode-Go'
+  return host
+}
+
+// Nutzungszeile aus by_model (24 h) für einen Modell-Alias — null ohne Daten.
+function gwModelUsage(name) {
+  const rows = gateway?.usage?.by_model || []
+  return rows.find((r) => r.model === name) || null
 }
 
 // ── Wardrobe Panel (GET /api/wardrobe/panel, POST /api/wardrobe/settings) ──
@@ -3201,10 +3225,23 @@ setInterval(loadGateway, 60000)
     {:else if gateway?.models?.ok === false}
       <p class="muted" style="color:var(--err)">⚠ {gateway.models.error || 'Abfrage fehlgeschlagen'}</p>
     {:else}
-      <p class="muted" style="margin:0 0 8px">{gateway.models.count} Alias(e) im Gateway:</p>
+      <p class="muted" style="margin:0 0 8px">{gateway.models.count} konfigurierte Modell(e) im Gateway{gateway.models.source === 'model/info' ? ' — mit Upstream-Mapping:' : ':'}</p>
       <div class="gwModels">
-        {#each gateway.models.models as m (m)}
-          <span class="chip">{m}</span>
+        {#each gateway.models.models as m (m.name)}
+          <button type="button" class="chip gwChip" class:chipActive={gwOpen === m.name}
+            title="Details zu {m.name}"
+            onclick={() => (gwOpen = gwOpen === m.name ? null : m.name)}>
+            {m.name}{#if m.upstream}<span class="gwUp"> → {gwStripUpstream(m.upstream)} via {gwProvider(m.api_base)}</span>{/if}
+            <span class="gwTip" role="tooltip">
+              <b>{m.name}</b>
+              {#if m.upstream}<span class="gwTipRow">Upstream: <span class="mono">{m.upstream}</span></span>{/if}
+              {#if m.api_base}<span class="gwTipRow">Provider: {gwProvider(m.api_base)} <span class="mono">({m.api_base})</span></span>{/if}
+              {#if gwModelUsage(m.name)}
+                <span class="gwTipRow">24 h: {gwModelUsage(m.name).count} Requests · {gwModelUsage(m.name).tokens} Tokens · {gwMoney(gwModelUsage(m.name).spend)}</span>
+              {/if}
+              <span class="gwTipRow muted">Klicken zum Anheften</span>
+            </span>
+          </button>
         {/each}
       </div>
     {/if}
@@ -3491,5 +3528,20 @@ setInterval(loadGateway, 60000)
   .gwChecks dt { color: var(--muted); font-weight: 600; }
   .gwChecks dd { margin: 0; }
   .gwModels { display: flex; gap: 6px; flex-wrap: wrap; }
+  .gwChip { position: relative; }
+  .gwUp { color: var(--muted); font-size: .7rem; }
+  .gwChip.chipActive .gwUp { color: #3a2a12; }
+  .gwTip {
+    display: none; position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 40;
+    min-width: 240px; max-width: 340px; padding: 8px 10px; text-align: left;
+    font-size: .74rem; line-height: 1.5; font-weight: 400; white-space: normal;
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, .25); color: var(--text); pointer-events: none;
+  }
+  .gwTip b { display: block; margin-bottom: 2px; color: var(--fire-soft); }
+  .gwTipRow { display: block; }
+  .gwTip .mono { font-size: .68rem; }
+  .gwChip:hover .gwTip, .gwChip:focus .gwTip, .gwChip:focus-visible .gwTip,
+  .gwChip.chipActive .gwTip { display: block; }
   .gwFootnote { margin: 10px 0 0; font-size: .78rem; }
 </style>
