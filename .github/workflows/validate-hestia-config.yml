@@ -9,10 +9,13 @@ on:
     paths:
       - ".opencode/**"
       - "hestia/ci/**"
+      - "hermes/**"
       - ".github/workflows/validate-hestia-config.yml"
   pull_request:
     paths:
       - ".opencode/**"
+      - "hestia/ci/**"
+      - "hermes/**"
   schedule:
     - cron: "0 6 * * *" # täglich 06:00 UTC — Modell-Ausfall-Sonde (Phase-5-Stufe-B)
   workflow_dispatch:
@@ -39,3 +42,7 @@ jobs:
         run: python hestia/ci/test_hermes.py
       - name: Hermes-Speed + O19-Telemetrie testen (kein Netz)
         run: python hestia/ci/test_hermes_speed.py
+      - name: Generierte Hermes-Profile prüfen (kein Netz)
+        run: python hermes/scripts/gen-profiles.py --check
+      - name: Hermes-Profil-Generator testen (kein Netz)
+        run: python hestia/ci/test_gen_profiles.py

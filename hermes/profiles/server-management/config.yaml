@@ -1,0 +1,43 @@
+# GENERIERT von hermes/scripts/gen-profiles.py — Änderungen werden beim nächsten Lauf überschrieben
+# Quelle: workspaces/infrastructure/server-management (opencode.json + AGENTS.md) + hermes/mcp-servers.yaml + hermes/profiles.yaml
+# Skills des Workspaces (Enable-Pfade; Hermes-'skills' kennt nur 'disabled', daher hier nur dokumentiert): shared, server, obsidian
+
+model:
+  provider: opencode-go
+  default: beam-contributor
+fallback_providers:
+  - provider: opencode-go
+    model: deepseek-v4.1-flash
+  - provider: opencode-go
+    model: longcat-2.5-preview-free
+mcp_servers:
+  authentik:
+    type: stdio
+    command: /opt/data/authentik/run.sh
+  homarr:
+    type: http
+    url: "https://homarr.mueller-nas.de/api/mcp"
+    headers:
+      ApiKey: "${env:HOMARR_API_KEY}"
+      Accept: application/json
+  ssh-mcp:
+    type: stdio
+    command: ssh-mcp
+    args:
+      - "--config=/root/.config/ssh-mcp/config-full.toml"
+  unifi:
+    type: stdio
+    command: /opt/data/unifi/run.sh
+platform_toolsets:
+  api_server:
+    - mcp-authentik
+    - mcp-homarr
+    - mcp-ocis-private
+    - mcp-ssh-mcp
+    - mcp-unifi
+    - memory
+    - skills
+    - terminal
+    - vision
+    - web
+    - delegation

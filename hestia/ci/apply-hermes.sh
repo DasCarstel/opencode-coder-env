@@ -14,6 +14,9 @@
 #    (immer, unabhaengig vom Pool; API_SERVER_KEY bleibt unangetastet)
 # 4b) erweiterte Sektionen (agent/providers/platform_toolsets/platforms/skills)
 #     per Deep-Merge in die config.yaml — alles andere bleibt unangetastet
+# 4c) MCP-Server-Registry (hermes/mcp-servers.yaml, Repo) ADDITIV unter
+#     mcp_servers mergen — bestehende Server bleiben, neue kommen dazu,
+#     gleichnamige werden überschrieben; nichts wird entfernt
 # 4d) Fastpath-Skripte (hestia/scripts/*_fast.py → /opt/data/bin) und Skills
 #     (notion-database, obsidian-ocis → /opt/data/skills) materialisieren —
 #     tar-over-ssh-stdin, ohne fremde Dateien zu löschen, ohne Neustart
@@ -228,7 +231,7 @@ TRIM_KEEP=10
 trim_backups() {
   local target="$1"                      # Datei im Container, z. B. /opt/data/config.yaml
   local suffix files file to_delete rm_args n total=0
-  for suffix in hestia adv; do
+  for suffix in hestia adv mcp; do
     # Liste holen und numerisch nach dem epoch-Suffix sortieren (letztes
     # "-<epoch>"-Feld; der Timestamp-Suffix ist reine Zahl).
     files="$("${SSH[@]}" "docker exec '$HERMES_CONTAINER' sh -lc 'ls -1 ${target}.bak-${suffix}-* 2>/dev/null'" 2>/dev/null \
@@ -795,6 +798,100 @@ if [[ "$ADV_PATCH" != "{}" ]]; then
 else
   echo "→ Keine erweiterten Sektionen (agent/providers/platform_toolsets/platforms/skills/auxiliary) in der SOT — config.yaml hier unverändert"
 fi
+
+# --- 4c) MCP-Server-Registry additiv mergen ----------------------------------
+# hermes/mcp-servers.yaml (im Checkout, keine Secrets) wird ADDITIV in die
+# mcp_servers-Sektion von /opt/data/config.yaml gemerged:
+#   - neue Server kommen dazu,
+#   - gleichnamige werden komplett ersetzt,
+#   - bestehende Server bleiben unangetastet — es wird NICHTS entfernt.
+# Damit ist der alte Grundsatz "mcp_servers bleibt unangetastet" präzisiert:
+# die sechs Deep-Merge-Sektionen (Schritt 4b) fassen mcp_servers weiterhin
+# NICHT an; dieser Registry-Merge ist der einzige Codepfad, der mcp_servers
+# schreibt — und auch dort nur additiv. Secrets stehen nie in der Registry
+# (${env:NAME}-Referenzen bzw. /opt/data/<name>/run.sh-Wrapper, Secrets aus
+# OpenBao); die .env bleibt vollständig unangetastet. Bei YAML-Fehler wird
+# das Backup wiederhergestellt und der Lauf abgebrochen.
+merge_mcp_registry() {
+  local registry="hermes/mcp-servers.yaml"
+  if [[ ! -r "$registry" ]]; then
+    echo "✗ MCP-Registry fehlt im Checkout: $registry" >&2
+    return 1
+  fi
+  echo "→ MCP-Registry additiv mergen: $registry → $CONFIG_IN_CONTAINER (mcp_servers)"
+  "${SSH[@]}" "docker exec '$HERMES_CONTAINER' sh -lc 'cp -a $CONFIG_IN_CONTAINER $CONFIG_IN_CONTAINER.bak-mcp-\$(date +%s)'"
+  # Merge-Skript + Registry in den Container legen, Merge mit ruamel dort
+  # ausführen (derselbe Interpreter wie bei Schritt 4b), Ergebnis auf /tmp
+  # Zwischenprüfen BEVOR es die echte config.yaml überschreibt.
+  "${SSH[@]}" "docker exec -i '$HERMES_CONTAINER' sh -lc 'cat > /tmp/hermes-mcp-merge.py'" <"$WORK/mcp-merge.py"
+  "${SSH[@]}" "docker exec -i '$HERMES_CONTAINER' sh -lc 'cat > /tmp/hermes-mcp-servers.yaml'" <"$registry"
+  if ! "${SSH[@]}" "docker exec '$HERMES_CONTAINER' sh -lc '$HERMES_PYTHON /tmp/hermes-mcp-merge.py /tmp/hermes-mcp-servers.yaml < $CONFIG_IN_CONTAINER > /tmp/hermes-config-mcp.yaml'" 2>"$WORK/mcp-merge.log"; then
+    echo "✗ MCP-Registry-Merge fehlgeschlagen — config.yaml unverändert: $(cat "$WORK/mcp-merge.log" 2>/dev/null || true)" >&2
+    return 1
+  fi
+  sed 's/^/   /' "$WORK/mcp-merge.log" 2>/dev/null || true
+  if ! validate_yaml "/tmp/hermes-config-mcp.yaml" "mcp-registry"; then
+    local backup
+    backup="$("${SSH[@]}" "docker exec '$HERMES_CONTAINER' sh -lc 'ls -1 $CONFIG_IN_CONTAINER.bak-mcp-* 2>/dev/null | tail -1'")"
+    if [[ -n "$backup" ]]; then
+      "${SSH[@]}" "docker exec -u 0 '$HERMES_CONTAINER' sh -lc 'cat $backup > $CONFIG_IN_CONTAINER && chown hermes:hermes $CONFIG_IN_CONTAINER && chmod 600 $CONFIG_IN_CONTAINER'"
+      echo "✓ config.yaml aus $backup wiederhergestellt (Registry-Merge zurückgerollt)" >&2
+    fi
+    echo "✗ Gemergte config.yaml ungültig — MCP-Registry nicht angewendet" >&2
+    return 1
+  fi
+  "${SSH[@]}" "docker exec -u 0 '$HERMES_CONTAINER' sh -lc 'cp /tmp/hermes-config-mcp.yaml $CONFIG_IN_CONTAINER && chown hermes:hermes $CONFIG_IN_CONTAINER && chmod 600 $CONFIG_IN_CONTAINER'"
+  "${SSH[@]}" "docker exec '$HERMES_CONTAINER' rm -f /tmp/hermes-mcp-merge.py /tmp/hermes-mcp-servers.yaml /tmp/hermes-config-mcp.yaml" >/dev/null 2>&1 || true
+  echo "✓ MCP-Registry gemerged (additiv — bestehende Server unangetastet, .env unberührt)"
+}
+
+cat >"$WORK/mcp-merge.py" <<'PY'
+"""Additiver Merge der MCP-Registry in eine Hermes-config.yaml.
+
+Aufruf: mcp-merge.py <registry.yaml> <config.yaml>   (Ausgabe: gemergtes YAML)
+
+Bestehende mcp_servers-Einträge bleiben stehen, Registry-Einträge ergänzen
+bzw. überschreiben gleichnamige. Es wird bewusst NICHTS entfernt — das
+Skript kennt kein Entfernen, auch nicht für Einträge, die nur in der
+config.yaml existieren. Kommentare/Reihenfolge bleiben wo möglich erhalten
+(ruamel.yaml Round-Trip)."""
+import sys
+
+from ruamel.yaml import YAML
+
+yaml = YAML(typ="rt")
+yaml.preserve_quotes = True
+yaml.width = 4096
+yaml.allow_unicode = True
+yaml.default_flow_style = False
+
+registry_path, config_path = sys.argv[1], sys.argv[2]
+registry = yaml.load(open(registry_path, encoding="utf-8")) or {}
+servers = registry.get("servers")
+if not isinstance(servers, dict) or not servers:
+    sys.stderr.write("✗ Registry ohne 'servers'-Map\n")
+    sys.exit(1)
+for name, entry in servers.items():
+    if not isinstance(entry, dict):
+        sys.stderr.write(f"✗ Registry-Eintrag '{name}' ist keine Map\n")
+        sys.exit(1)
+
+cfg = yaml.load(open(config_path, encoding="utf-8")) or {}
+mcp = cfg.get("mcp_servers")
+if not isinstance(mcp, dict):
+    mcp = cfg["mcp_servers"] = {}
+added = updated = 0
+for name, entry in servers.items():
+    if name in mcp:
+        updated += 1
+    else:
+        added += 1
+    mcp[name] = entry          # additiv: nur hinzu/überschreiben, nie löschen
+yaml.dump(cfg, sys.stdout)
+sys.stderr.write(f"mcp-merge: {added} neu, {updated} ersetzt, 0 entfernt\n")
+PY
+
+merge_mcp_registry
 
 # --- 5) Abo-Pool aus OpenBao -------------------------------------------------
 # Die KEYS (default1..3) kommen aus OpenBao; welches Abo zuerst steht, wird NICHT

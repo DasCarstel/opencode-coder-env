@@ -11,7 +11,10 @@ Details und Betrieb: [`../docs/hermes.md`](../docs/hermes.md).
 
 | Datei | Inhalt |
 |-------|--------|
-| [`Dockerfile`](Dockerfile) | Basis-Image `nousresearch/hermes-agent:latest` + `opencode-mcp@3.0.0` + `ocis-mcp-server` v1.1.0 + node 26.12.1 unter `/opt/node` + spotify-mcp-server, danach wieder `USER hermes` |
+| [`Dockerfile`](Dockerfile) | Basis-Image `nousresearch/hermes-agent:latest` + `opencode-mcp@3.0.0` + `ocis-mcp-server` v1.1.0 + uv/uvx 0.13.15 unter `/usr/local/bin` + node 26.12.1 unter `/opt/node` + spotify-mcp-server, danach wieder `USER hermes` |
+| [`mcp-servers.yaml`](mcp-servers.yaml) | MCP-Registry (geheimnisfrei): Struktur der MCP-Server, die `hestia/ci/apply-hermes.sh` (Schritt 4c) additiv in die Live-`config.yaml` merged und `gen-profiles.py` für die Profile auflöst |
+| [`profiles.yaml`](profiles.yaml) | Ableitungsregeln Workspace → Profil (exclude, Modelle, mcp_map, overrides) |
+| [`scripts/gen-profiles.py`](scripts/gen-profiles.py) | Generator für `profiles/<name>/{config.yaml,AGENTS.md}` (reine stdlib); `--check` prüft auf Drift |
 | [`docker-compose.yml`](docker-compose.yml) | Service `hermes`, Netz `coder-infra` (extern), Ports **9119** (Dashboard) und **8642** (API-Server, u. a. Open WebUI), Neustart `unless-stopped` |
 | [`SOUL.md`](SOUL.md) | Persona und Verhaltensregeln des Agenten; wird per Datei-Mount nach `/opt/data/SOUL.md` gelegt |
 
@@ -19,6 +22,34 @@ Der Container nutzt das **Entrypoint des Basis-Images**
 (`/opt/hermes/docker/entrypoint-dispatch.sh`) — es gibt hier bewusst **kein**
 eigenes `entrypoint.sh`. Die früher im Repo liegende `entrypoint.sh`
 (Host-Variante des alten Coder-Templates) ist tote Historie und wurde entfernt.
+
+## Profile aus den OpenCode-Workspaces (generiert)
+
+`hermes/scripts/gen-profiles.py` leitet aus den OpenCode-Workspaces sieben
+Hermes-Profile ab — pro Profil `profiles/<name>/config.yaml` (Modell +
+Fallback-Kette, `mcp_servers` aus der Registry
+[`mcp-servers.yaml`](mcp-servers.yaml), `platform_toolsets.api_server`) und
+`profiles/<name>/AGENTS.md` (Marker + Kopie der Workspace-`AGENTS.md`; kein
+SOUL.md-Ersatz — die Persona bleibt manuell). Die Regeln der Ableitung
+(exclude, Modelle, `mcp_map` wie `ocis → ocis-private`, Overrides wie
+`minijob → mueller-connect` oder `cleve → ssh-mcp-cleve`) stehen in
+[`profiles.yaml`](profiles.yaml).
+
+- **Generieren:** `python3 hermes/scripts/gen-profiles.py` (reine stdlib, kein
+  Netz, keine YAML-Abhängigkeit). Schreibt ausschließlich nach
+  `hermes/profiles/<name>/`.
+- **Drift prüfen (CI):** `python3 hermes/scripts/gen-profiles.py --check`
+  generiert in ein Temp-Verzeichnis und vergleicht byte-genau. Bei Abweichung:
+  Exit 1, Liste der geänderten/fehlenden Dateien (mit Unified-Diff) und der
+  **verwaisten generierten Profile** (Erkennung am Generierungs-Marker in der
+  `config.yaml`).
+- **Hand-Profile:** `hermes/profiles/kleve` ist handgepflegt und bleibt vom
+  Generator unangetastet — er erkennt es am fehlenden Marker und meldet es
+  nie als verwaist. Nach dem Bearbeiten einfach `--check` laufen lassen;
+  bis auf `kleve` gehört alles unter `hermes/profiles/` in die Hand des
+  Generators (nicht von Hand editieren — `--check` schlägt sonst an).
+- Regressionstests: `python3 hestia/ci/test_gen_profiles.py`; beide Schritte
+  laufen zusätzlich im Workflow `validate-hestia-config`.
 
 ## Bind-Mounts (Laufzeit-Zustand)
 

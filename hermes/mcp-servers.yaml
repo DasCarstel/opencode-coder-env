@@ -1,0 +1,78 @@
+# MCP-Server-Registry — Quelle der Wahrheit für die STRUKTUR der MCP-Server,
+# die aus den OpenCode-Workspaces in den Hermes-API-Server übernommen werden.
+#
+# GEHEIMNISFREI: Diese Datei enthält keine Tokens, Passwörter oder Keys.
+#   - http-Server: Credentials ausschließlich als ${env:NAME}-Referenzen in
+#     headers — der Hermes-Container interpoliert mcp_servers zur Laufzeit
+#     (/opt/hermes/tools/mcp/transport.py: _interpolate_env_vars, angewandt
+#     auf mcp_servers; _require_rendered_remote verhindert ungerenderte
+#     Vorlagen). Die Werte selbst kommen aus /opt/data/.env bzw. .env des
+#     Profils — nie aus dieser Datei.
+#   - stdio-Server mit Secret laufen über /opt/data/<name>/run.sh (Wrapper-
+#     Muster wie /opt/data/picnic/run.sh und /opt/data/yazio/run.sh; das .env
+#     liegt daneben im Volume, nie hier.
+#
+# Verbraucher:
+#   - hestia/ci/apply-hermes.sh (Schritt 4c, merge_mcp_registry): merge ADDITIV
+#     in die mcp_servers-Sektion der Live-/opt/data/config.yaml — neue Server
+#     kommen dazu, gleichnamige werden komplett ersetzt, bestehende Server
+#     bleiben unangetastet, es wird NICHTS entfernt.
+#   - hermes/scripts/gen-profiles.py (stdlib-Mini-YAML): löst daraus die
+#     mcp_servers-Blöcke der generierten Profile hermes/profiles/<name>/.
+#
+# Die 11 BESTANDS-Server der Live-config.yaml (bons, super-productivity,
+# homeassistant, ocis-private, ocis-muellerconnect, notion, spotify,
+# google-calendar, yazio, picnic, opengym) stehen hier bewusst NICHT — sie
+# bleiben in der Live-config.yaml unangetastet und tauchen in den generierten
+# Profilen nur als mcp-<name>-Toolset auf.
+
+servers:
+  ssh-mcp:
+    type: stdio
+    # Docker-Host-Variante (config-full.toml), wie in
+    # workspaces/infrastructure/server-management und .../homeassistant.
+    command: ssh-mcp
+    args:
+      - "--config=/root/.config/ssh-mcp/config-full.toml"
+  ssh-mcp-cleve:
+    type: stdio
+    # Cleve-Variante: eigenes ssh-mcp-Profil (config-cleve.toml statt
+    # config-full.toml) — deshalb eigener Registry-Eintrag.
+    command: ssh-mcp
+    args:
+      - "--config=/root/.config/ssh-mcp/config-cleve.toml"
+  homarr:
+    type: http
+    url: "https://homarr.mueller-nas.de/api/mcp"
+    headers:
+      ApiKey: "${env:HOMARR_API_KEY}"
+      Accept: "application/json"
+  homeassistant-kleve:
+    type: http
+    url: "http://192.168.178.52:8123/api/mcp"
+    headers:
+      Authorization: "Bearer ${env:HA_KLEVE_LLA_TOKEN}"
+      Accept: "application/json"
+  pdf:
+    type: stdio
+    # Schlüsselfreier PDF/Markdown-MCP (Version aus
+    # workspaces/tabletten/opencode.json übernommen).
+    command: npx
+    args:
+      - "-y"
+      - "@sylphx/anymd@8.5.1"
+  authentik:
+    type: stdio
+    # Wrapper /opt/data/authentik/run.sh führt aus:
+    #   /root/.local/bin/uvx --extra-index-url
+    #     https://nikitatsym.github.io/authentik-mcp/simple authentik-mcp
+    # AUTHENTIK_URL + AUTHENTIK_TOKEN liegen im danebenliegenden .env (aus
+    # OpenBao), nie in dieser Registry.
+    command: /opt/data/authentik/run.sh
+  unifi:
+    type: stdio
+    # Wrapper /opt/data/unifi/run.sh führt aus:
+    #   /root/.local/bin/unifi-network-mcp
+    # UNIFI_HOST, UNIFI_USERNAME, UNIFI_PASSWORD_FILE und UNIFI_VERIFY_SSL
+    # liegen im danebenliegenden .env (aus OpenBao), nie in dieser Registry.
+    command: /opt/data/unifi/run.sh

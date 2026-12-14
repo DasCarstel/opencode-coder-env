@@ -37,6 +37,21 @@ RUN apt-get update \
     && chmod +x /usr/local/bin/ocis-mcp-server \
     && rm /tmp/ocis-mcp.tar.gz
 
+# uv + uvx (Python-Tool-Runner) installieren. Benoetigt von authentik-mcp und
+# unifi-network-mcp, die im Container via `uvx` laufen (Registry
+# hermes/mcp-servers.yaml → /opt/data/authentik/run.sh, /opt/data/unifi/run.sh;
+# ohne uv/uvx enden die Aufrufe mit NO_UV/NO_UVX). Bewusst NACH dem
+# oCIS-Schritt (erst dort ist curl garantiert im Image) und VOR den sechs
+# patch_*.py-Schritten — ein UV_VERSION-Bump darf die Patch-Layer nicht
+# invalidieren. UV_UNMANAGED_INSTALL installiert nach /usr/local/bin, ohne
+# lokales venv (offizieller Installationspfad des astral.sh-Skripts).
+ARG UV_VERSION=0.13.15
+RUN set -eux; \
+    curl -fsSL "https://astral.sh/uv/${UV_VERSION}/install.sh" \
+      | UV_UNMANAGED_INSTALL="/usr/local/bin" sh -; \
+    uv --version \
+    && uvx --version
+
 # --- Spotify-MCP-Server (marcelmarais/spotify-mcp-server) --------------------
 # Der Server verlangt Node >= 26.8.1; das Basis-Image bringt 26.7.0 mit. Deshalb
 # eine eigene Node-Version unter /opt/node. Bewusst NICHT /usr/local/bin/node

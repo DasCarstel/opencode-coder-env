@@ -1,0 +1,46 @@
+# Ableitungsregeln: OpenCode-Workspace → Hermes-Profil.
+#
+# Verbraucher: hermes/scripts/gen-profiles.py (reine stdlib, eigenes
+# Mini-YAML) — erzeugt hermes/profiles/<name>/{config.yaml,AGENTS.md} und
+# prüft per --check auf Drift. Das Hand-Profil hermes/profiles/kleve wird
+# NIEMALS angefasst (erkennt es am fehlenden Generierungs-Marker).
+#
+# exclude: matcht den relativen Pfad unter workspaces/ UND jede Pfad-
+# komponente (Basename). Diese Workspaces erzeugen kein Profil.
+exclude:
+  - grafana
+  - svelte
+
+# Modell + Fallback-Kette, analog .opencode/hestia-hermes.jsonc
+# (primary/fallback; 2026-11-03: beam-contributor nach Speed-Scan).
+models:
+  default: opencode-go/beam-contributor
+  fallback:
+    - opencode-go/deepseek-v4.1-flash
+    - opencode-go/longcat-2.5-preview-free
+
+# Globale Namenszuordnung MCP-Server-Name (workspaces/*/opencode.json) →
+# Hermes-Servername. Die oCIS-Server heißen in Hermes ocis-private und
+# ocis-muellerconnect (live bestätigt).
+mcp_map:
+  ocis: ocis-private
+
+# Workspace-bezogene Overrides. Keys: relativer Pfad unter workspaces/ oder
+# Basename — es gewinnt der erste Treffer in dieser Reihenfolge.
+#   name     → Profilname (Default: Basename des Workspace-Verzeichnisses)
+#   mcp      → explizite MCP-Serverliste (ersetzt die mcp-Sektion des
+#              opencode.json — nötig, wenn der Workspace keine hat)
+#   mcp_map  → zusätzliche Umbenennungen, NUR für diesen Workspace
+overrides:
+  "general/health":
+    name: health
+  "minijob":
+    name: mueller-connect
+    # minijob/opencode.json hat keine mcp-Sektion → explizit setzen.
+    mcp:
+      - ocis-muellerconnect
+  "infrastructure/cleve":
+    name: cleve
+    # Cleve nutzt sein eigenes ssh-mcp-Profil (config-cleve.toml).
+    mcp_map:
+      ssh-mcp: ssh-mcp-cleve

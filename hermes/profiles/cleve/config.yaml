@@ -1,0 +1,34 @@
+# GENERIERT von hermes/scripts/gen-profiles.py — Änderungen werden beim nächsten Lauf überschrieben
+# Quelle: workspaces/infrastructure/cleve (opencode.json + AGENTS.md) + hermes/mcp-servers.yaml + hermes/profiles.yaml
+# Skills des Workspaces (Enable-Pfade; Hermes-'skills' kennt nur 'disabled', daher hier nur dokumentiert): shared, cleve
+
+model:
+  provider: opencode-go
+  default: beam-contributor
+fallback_providers:
+  - provider: opencode-go
+    model: deepseek-v4.1-flash
+  - provider: opencode-go
+    model: longcat-2.5-preview-free
+mcp_servers:
+  ssh-mcp-cleve:
+    type: stdio
+    command: ssh-mcp
+    args:
+      - "--config=/root/.config/ssh-mcp/config-cleve.toml"
+  homeassistant-kleve:
+    type: http
+    url: "http://192.168.178.52:8123/api/mcp"
+    headers:
+      Authorization: "Bearer ${env:HA_KLEVE_LLA_TOKEN}"
+      Accept: application/json
+platform_toolsets:
+  api_server:
+    - mcp-ssh-mcp-cleve
+    - mcp-homeassistant-kleve
+    - memory
+    - skills
+    - terminal
+    - vision
+    - web
+    - delegation

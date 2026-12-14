@@ -1,0 +1,29 @@
+# GENERIERT von hermes/scripts/gen-profiles.py — Änderungen werden beim nächsten Lauf überschrieben
+# Quelle: workspaces/tabletten (opencode.json + AGENTS.md) + hermes/mcp-servers.yaml + hermes/profiles.yaml
+# Skills des Workspaces (Enable-Pfade; Hermes-'skills' kennt nur 'disabled', daher hier nur dokumentiert): obsidian, tabletten
+
+model:
+  provider: opencode-go
+  default: beam-contributor
+fallback_providers:
+  - provider: opencode-go
+    model: deepseek-v4.1-flash
+  - provider: opencode-go
+    model: longcat-2.5-preview-free
+mcp_servers:
+  pdf:
+    type: stdio
+    command: npx
+    args:
+      - "-y"
+      - "@sylphx/anymd@8.5.1"
+platform_toolsets:
+  api_server:
+    - mcp-ocis-private
+    - mcp-pdf
+    - memory
+    - skills
+    - terminal
+    - vision
+    - web
+    - delegation
