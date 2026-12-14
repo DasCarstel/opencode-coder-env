@@ -90,11 +90,24 @@
   // USER.md nie fortgeschrieben und der Agent konnte sich nichts dauerhaft
   // merken.
   //
-  // "skills" wurde bewusst NICHT aktiviert: gemessen +1901 Prompt-Tokens pro
-  // Turn (Skill-Index + skill_view, 10541 -> 8640 ohne). Die MCP-Tools kosten
-  // dagegen 0 Tokens im Prompt — sie werden per tool_search nachgeladen.
-  // Der Obsidian-Ablauf steht deshalb kompakt in MEMORY.md; die Skill
-  // obsidian-ocis bleibt fuer CLI/PC.
+  // "skills" ist aktiv (Stand 2026-12-14). Der frueher hier stehende Kommentar
+  // behauptete das Gegenteil ("bewusst NICHT aktiviert", +1901 Tokens) — die
+  // Liste wurde spaeter geaendert, der Kommentar nicht. Gemessene Kosten laut
+  // `hermes prompt-size --platform api_server`: Skills-Index 2.228 B/Turn.
+  // Wenn das stoert, nicht abschalten, sondern das Plugin `skill-retrieval`
+  // (BM25-Retrieval statt Vollindex) einsetzen.
+  //
+  // 2026-12-14: "web" und "delegation" ergaenzt. Beide fehlten auf dem
+  // api_server-Pfad (HA-Chat), obwohl sie CLI-seitig aktiv sind:
+  //   - ohne "web" konnte Hermes dort NICHT recherchieren und wich deshalb auf
+  //     den OpenCode-Umweg (oc-dispatch.py) aus — die Hauptfehlerquelle.
+  //   - ohne "delegation" war delegate_task dort nicht verfuegbar, parallele
+  //     Subagenten also unmoeglich.
+  // "web" = web_search + web_extract (~1.9 KB Schema), keyless-faehig, es wird
+  // KEIN API-Key benoetigt. "delegation" laeuft immer im Hintergrund.
+  //
+  // ACHTUNG: Diese Liste wird beim Apply 1:1 ERSETZT (nicht gemerged).
+  // Nichts entfernen, was aktiv bleiben soll.
   "platform_toolsets": {
     "api_server": [
       "mcp-super-productivity",
@@ -111,7 +124,9 @@
       "memory",
       "skills",
       "terminal",
-      "vision"
+      "vision",
+      "web",
+      "delegation"
     ]
   },
   // Voice-Route "hermes-voice" (opencode-go/glm-5.3-flash) wird hier in der
