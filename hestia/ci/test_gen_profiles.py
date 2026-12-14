@@ -164,8 +164,17 @@ def main():
     cl = gp.yaml_load(profiles["cleve"]["config.yaml"].split("\n\n", 1)[1])
     check("mcp_map (cleve): ssh-mcp → ssh-mcp-cleve",
           "ssh-mcp-cleve" in cl.get("mcp_servers", {})
-          and "ssh-mcp" not in cl.get("mcp_servers", {})
-          and "mcp-homeassistant-kleve" in cl["platform_toolsets"]["api_server"])
+          and "ssh-mcp" not in cl.get("mcp_servers", {}))
+    # Boot-Race-Fix (2026-12-14): homeassistant-kleve ist aus dem Hermes-Host
+    # grundsätzlich nicht erreichbar (nur Tailscale cleve-Workspace) und hing
+    # die Discovery 60 s bis zum Default-Connect-Timeout → aus dem Profil
+    # UND der Registry (mcp-servers.yaml) entfernt.
+    check("cleve ohne homeassistant-kleve (Boot-Race-Fix, nie erreichbar)",
+          "homeassistant-kleve" not in cl.get("mcp_servers", {})
+          and "mcp-homeassistant-kleve" not in cl["platform_toolsets"]["api_server"]
+          and "homeassistant-kleve" not in
+          open(os.path.join(REPO_ROOT, "hermes", "mcp-servers.yaml"),
+               encoding="utf-8").read())
 
     # ── 4: keine Secrets ────────────────────────────────────────────────────
     import re
@@ -243,9 +252,11 @@ def main():
     # ── 8: Mini-YAML ────────────────────────────────────────────────────────
     check("Mini-YAML: führendes '@' wird gequoted (YAML-Indikator)",
           gp._emit_scalar("@sylphx/anymd@8.5.1") == '"@sylphx/anymd@8.5.1"')
-    check("Mini-YAML: Registry-Datei parsebar mit erwarteten 15 Einträgen "
-          "(7 Wrapper-/Neu-Server + 8 Bestands-Server)",
-          len(gp.load_registry(REPO_ROOT)) == 15)
+    check("Mini-YAML: Registry-Datei parsebar mit erwarteten 14 Einträgen "
+          "(7 Wrapper-/Neu-Server + 7 Bestands-Server; homeassistant-kleve "
+          "2026-12-14 entfernt — Boot-Race-Fix, vom Hermes-Host nie "
+          "erreichbar)",
+          len(gp.load_registry(REPO_ROOT)) == 14)
     check("Mini-YAML: Rundtrip profiles.yaml",
           gp.yaml_dump(gp.yaml_load(open(
               os.path.join(REPO_ROOT, "hermes", "profiles.yaml"),

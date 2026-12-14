@@ -51,6 +51,21 @@ SOUL.md-Ersatz — die Persona bleibt manuell). Die Regeln der Ableitung
 - Regressionstests: `python3 hestia/ci/test_gen_profiles.py`; beide Schritte
   laufen zusätzlich im Workflow `validate-hestia-config`.
 
+## Erreichbarkeits-Regel für MCP-HTTP-Server
+
+Ein Registry-Eintrag in `mcp-servers.yaml` wird beim **Gateway-Boot** im Rahmen
+der Profil-Discovery tatsächlich verbunden. Ein HTTP-Server, den der
+Coder-Host/Hermes-Container nicht erreichen kann, blockiert diese Discovery bis
+zum Default-Connect-Timeout (60 s, `_DEFAULT_CONNECT_TIMEOUT` in
+`tools/mcp/models.py`) — bei mehreren solchen Servern droht das Boot-Race mit
+den 90 s des Container-Hauptprozesses (`gateway_connection.py:293
+start(self, timeout=90)`). Registry-HTTP-Server müssen daher vom Hermes-Host
+aus erreichbar sein; Server, die nur aus einem OpenCode-Workspace (z. B. über
+dessen Tailscale-Node) erreichbar sind, gehören **nicht** in die Registry, auch
+wenn sie in der `opencode.json` des Workspaces stehen — dort wird der Zugang
+per `mcp`-Override in `profiles.yaml` für das generierte Profil unterdrückt
+(Beispiel: `homeassistant-kleve` im cleve-Profil, entfernt 2026-12-14).
+
 ## Bind-Mounts (Laufzeit-Zustand)
 
 ```yaml

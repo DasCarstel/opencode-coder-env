@@ -16,16 +16,9 @@ mcp_servers:
     command: ssh-mcp
     args:
       - "--config=/root/.config/ssh-mcp/config-cleve.toml"
-  homeassistant-kleve:
-    type: http
-    url: "http://192.168.178.52:8123/api/mcp"
-    headers:
-      Authorization: "Bearer ${env:HA_KLEVE_LLA_TOKEN}"
-      Accept: application/json
 platform_toolsets:
   api_server:
     - mcp-ssh-mcp-cleve
-    - mcp-homeassistant-kleve
     - memory
     - skills
     - terminal

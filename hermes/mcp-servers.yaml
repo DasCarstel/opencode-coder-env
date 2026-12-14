@@ -105,12 +105,6 @@ servers:
     headers:
       ApiKey: "${env:HOMARR_API_KEY}"
       Accept: "application/json"
-  homeassistant-kleve:
-    type: http
-    url: "http://192.168.178.52:8123/api/mcp"
-    headers:
-      Authorization: "Bearer ${env:HA_KLEVE_LLA_TOKEN}"
-      Accept: "application/json"
   pdf:
     type: stdio
     # Schlüsselfreier PDF/Markdown-MCP (Version aus

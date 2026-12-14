@@ -63,3 +63,18 @@ overrides:
     # Cleve nutzt sein eigenes ssh-mcp-Profil (config-cleve.toml).
     mcp_map:
       ssh-mcp: ssh-mcp-cleve
+    # Explizite MCP-Liste OHNE homeassistant-kleve (2026-12-14): Der
+    # Home-Assistant-MCP in Kleve (192.168.178.52) ist vom Coder-Host bzw.
+    # aus dem Hermes-Container grundsätzlich NICHT erreichbar (Kleve hängt
+    # nur am Tailscale-Node des cleve-Workspaces). Beim Gateway-Boot hing
+    # die Discovery daran bis zum Default-Connect-Timeout (60 s,
+    # hermes/tools/mcp/models.py _DEFAULT_CONNECT_TIMEOUT) — zusammen mit
+    # den 90 s des Container-Hauptprozesses (gateway_connection.py:293
+    # start(self, timeout=90)) führte das zum Boot-Race/Crash-Loop. Der
+    # Key connect_timeout wäre wirksam, ist aber von Hermes als deprecated
+    # markiert (transport.py _DEPRECATED_TIMING_KNOBS) — deshalb ist der
+    # Server hier ersatzlos herausgenommen statt einen Timeout zu setzen.
+    # Im cleve-OpenCode-Workspace (opencode.json) bleibt er drin: DORT ist
+    # die Adresse über Tailscale erreichbar.
+    mcp:
+      - ssh-mcp
