@@ -825,7 +825,10 @@ merge_mcp_registry() {
   # Zwischenprüfen BEVOR es die echte config.yaml überschreibt.
   "${SSH[@]}" "docker exec -i '$HERMES_CONTAINER' sh -lc 'cat > /tmp/hermes-mcp-merge.py'" <"$WORK/mcp-merge.py"
   "${SSH[@]}" "docker exec -i '$HERMES_CONTAINER' sh -lc 'cat > /tmp/hermes-mcp-servers.yaml'" <"$registry"
-  if ! "${SSH[@]}" "docker exec '$HERMES_CONTAINER' sh -lc '$HERMES_PYTHON /tmp/hermes-mcp-merge.py /tmp/hermes-mcp-servers.yaml < $CONFIG_IN_CONTAINER > /tmp/hermes-config-mcp.yaml'" 2>"$WORK/mcp-merge.log"; then
+  # mcp-merge.py erwartet zwei Dateipfade als Argumente (Registry, config) —
+  # NICHT config per stdin. Ein Argument weniger fuehrt zu IndexError und
+  # bricht den Apply vor Neustart/Profil-Schritt ab.
+  if ! "${SSH[@]}" "docker exec '$HERMES_CONTAINER' sh -lc '$HERMES_PYTHON /tmp/hermes-mcp-merge.py /tmp/hermes-mcp-servers.yaml $CONFIG_IN_CONTAINER > /tmp/hermes-config-mcp.yaml'" 2>"$WORK/mcp-merge.log"; then
     echo "✗ MCP-Registry-Merge fehlgeschlagen — config.yaml unverändert: $(cat "$WORK/mcp-merge.log" 2>/dev/null || true)" >&2
     return 1
   fi
