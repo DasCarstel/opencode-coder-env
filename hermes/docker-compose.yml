@@ -10,6 +10,11 @@ services:
     stdin_open: true
     networks:
       - coder-infra
+      # coder-gen: isoliertes Bridge-Netz des General-Workspace-Containers
+      # (coder-carstenmueller2002-general). Hermes muss ihn fuer den
+      # OpenCode-Dispatch von $WS/general etc. erreichen. Das Netz ist ein
+      # externer Bridge und wird ausserhalb von Compose angelegt.
+      - coder-gen
     ports:
       - "9119:9119"
       # OpenAI-kompatibler API-Server (Open WebUI). Lauscht NUR auf dem privaten
@@ -46,8 +51,17 @@ services:
       - /opt/docker-compose/hermes/skills/bons-kassenbon:/opt/data/skills/research/bons-kassenbon
     environment:
       HERMES_DASHBOARD: "1"
+      # Body-Limit des OpenAI-kompatiblen API-Servers (default im Image 10 MB).
+      # Open WebUI schickt Bilder base64-kodiert im Chat-Body; mit 10 MB kam
+      # HTTP 413 "body_too_large". 64 MB deckt mehrere Vollbild-Screenshots ab.
+      # Wirksam durch hermes/scripts/patch_api_body_limit.py im Image.
+      HERMES_API_MAX_REQUEST_BYTES: "67108864"
     command: ["hermes"]
 
 networks:
   coder-infra:
+    external: true
+  # Isoliertes Netz des General-Workspace-Containers (externer Bridge,
+  # ausserhalb von Compose angelegt) - siehe Kommentar am Service oben.
+  coder-gen:
     external: true

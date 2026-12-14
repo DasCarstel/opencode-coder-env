@@ -30,8 +30,11 @@ Aufruf:
       --title "H: Kurztitel 20261013-1930" \
       --task-file /tmp/auftrag.txt
 
-  ... oder --text "..." als Argument, oder Auftrag via stdin:
+  ... oder --text "..." als Auftrag, oder Auftrag via stdin:
   printf '%s' "$AUFTRAG" | oc-dispatch.py --dir ... --title ...
+
+  Antwort abholen (ohne Versand):
+  oc-dispatch.py --collect <session-id>
 
 Optionen:
   --agent fast|medium|heavy
@@ -41,8 +44,23 @@ Optionen:
   --model provider/model[#variant]
                         Explizites Modell; ueberschreibt --agent.
   --force-prompt        Prompt erneut feuern (z.B. Fortsetzung), auch wenn erledigt
+  --profile NAME        Profil-Verzeichnis-Sperre: erlaubte Directories
+                        kommen aus dispatch.allowed_directories der
+                        Profil-Config (default: /opt/data/config.yaml,
+                        sonst /opt/data/profiles/<name>/config.yaml).
+                        Default: Ableitung aus HERMES_PROFILE/
+                        HERMES_PROFILE_NAME/HERMES_HOME.
   --dry-run             Nur Status zeigen, nichts aendern
   --recover-minutes N   Ad-hoc-/Healing-Fenster in Minuten (Default 30, 0 = aus)
+  --wait SECONDS        Nach PROMPT=sent bis zu SECONDS Sekunden auf die Antwort
+                        warten (Poll alle 5 s, Default 0 = aus). Exit 0: Antwort
+                        da (ANSWER-Block); Exit 4: Wartefrist abgelaufen
+                        (STATUS=waiting); Exit 5: Rueckfrage/Formular offen
+                        (FORM=/FRAGE=).
+  --collect SID         Letzte vollstaendige Assistant-Antwort der Session SID
+                        abholen (kein Versand; --dir/--title nicht noetig).
+                        Exit 0: Antwort im ANSWER-Block; Exit 1: Session fehlt
+                        oder keine Antwort.
   --json                Ausgabe als JSON
 
 Ausgabe (immer maschinenlesbar auf stdout):
@@ -51,6 +69,13 @@ Ausgabe (immer maschinenlesbar auf stdout):
   PROMPT=sent|skipped|failed
   TITLE=<titel>
   DIRECTORY=<verzeichnis>
+
+Bei --wait bzw. --collect folgt auf die Standard-Ausgabe (bzw. SID=) der
+Antwort-Block:
+  ANSWER_BEGIN
+  <Antworttext unveraendert>
+  ANSWER_END
+  ANSWER_CHARS=<zeichen>
 
 Wichtig: Ein erneuter Aufruf mit demselben Auftrag ist GEFAHRLOS. Er erzeugt
 keine zweite Session.
@@ -64,6 +89,7 @@ import hashlib
 import json
 import os
 import re
+import socket
 import sys
 import time
 import urllib.error
@@ -74,12 +100,77 @@ STATE_DIR = "/opt/data/state/oc-dispatch"
 REGISTRY = os.path.join(STATE_DIR, "registry.json")
 LOCKFILE = os.path.join(STATE_DIR, "lock")
 PASSWORD_VAR = "OPENCODE_SERVER_PASSWORD"
+DEFAULT_HERMES_HOME = "/opt/data"
+# Workspace-Root im OpenCode-Container. Eintraege in dispatch.
+# allowed_directories sind Namen relativ zu diesem Pfad (oder absolute
+# Pfade, die mit "/" beginnen). Ueber OC_INFRA_WORKSPACES ueberschreibbar.
+OC_INFRA_WORKSPACES = (os.environ.get("OC_INFRA_WORKSPACES")
+    or "/home/carstenmueller2002/opencode-coder-env/workspaces/infrastructure").rstrip("/")
+PROFILE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 TIMESTAMP_SUFFIX = re.compile(r"\s*\d{8}-\d{4}\s*$")
 
 
+# Workspace-Routing: Welcher OpenCode-Server bedient welches --dir?
+# Der General-Container (coder-carstenmueller2002-general) betreibt einen
+# eigenen OpenCode-Server und haengt am isolierten Bridge-Netz "coder-gen".
+# Das Mapping ist eine simple Liste von (Pfad-Suffix unter _OC_REPO_ROOT, URL)
+# - neue Workspaces einfach als weitere Paare ergaenzen.
+_OC_URL_GENERAL = "http://coder-carstenmueller2002-general:49374"
+_OC_URL_DEFAULT = "http://coder-carstenmueller2002-infrastructure:49374"
+_OC_REPO_ROOT = "/home/carstenmueller2002/opencode-coder-env"
+_OC_URL_BY_DIR = (
+    ("workspaces/general", _OC_URL_GENERAL),
+    ("workspaces/tabletten", _OC_URL_GENERAL),
+)
+
+
+def oc_base_url_for_dir(directory):
+    """Basis-URL des OpenCode-Servers fuer ein Workspace-Verzeichnis.
+
+    Match auf dem realpath (aufgeloest, ohne abschliessende Slashes), damit
+    ".." oder Trailing-Slashes das Mapping nicht brechen. Passt der Pfad in
+    kein bekanntes Wurzelverzeichnis, gilt der Infrastructure-Server.
+    OC_SERVER_URL gewinnt gegen das Mapping (fuer ALLE Verzeichnisse - das
+    erlaubt Debugging und bleibt abwaertskompatibel); OPENCODE_BASE_URL
+    bleibt als aeltere Override-Form erhalten.
+    """
+    override = os.environ.get("OC_SERVER_URL") or os.environ.get(
+        "OPENCODE_BASE_URL"
+    )
+    if override:
+        return override
+    resolved = os.path.realpath((directory or "").rstrip("/"))
+    if not resolved.startswith(_OC_REPO_ROOT + os.sep):
+        return _OC_URL_DEFAULT
+    suffix = resolved[len(_OC_REPO_ROOT) + 1:]
+    for path_suffix, url in _OC_URL_BY_DIR:
+        if suffix == path_suffix or suffix.startswith(path_suffix + os.sep):
+            return url
+    return _OC_URL_DEFAULT
+
+
+def resolved_base_url(args):
+    """--base-url > OC_SERVER_URL > Mapping aus --dir. Loggt den Override."""
+    base_url = args.base_url or oc_base_url_for_dir(
+        getattr(args, "directory", None)
+    )
+    if base_url == _OC_URL_GENERAL:
+        log("INFO: General-Workspace -> coder-carstenmueller2002-general:49374")
+    elif base_url != _OC_URL_DEFAULT:
+        log("INFO: Endpoint-Override aktiv: %s" % base_url)
+    return base_url
+
+# Poll-Intervall fuer --wait (Sekunden).
+POLL_INTERVAL = 5.0
+
+
 class DispatchError(Exception):
     """Fehler, der dem Modell eine klare, retry-sichere Handlung vorgibt."""
+
+
+class TimeoutDispatchError(DispatchError):
+    """DispatchError durch Zeitueberschreitung eines API-Aufrufs."""
 
 
 def log(msg):
@@ -103,6 +194,170 @@ def load_password():
     raise DispatchError(
         "%s enthaelt kein %s. Dispatch abgebrochen - es wurde KEINE Session angelegt."
         % (ENV_FILE, PASSWORD_VAR)
+    )
+
+
+def hermes_home():
+    """HERMES_HOME des aufrufenden Prozesses (ohne Override: /opt/data)."""
+    return (os.environ.get("HERMES_HOME") or "").rstrip("/") or DEFAULT_HERMES_HOME
+
+
+def profile_home(profile):
+    """Config-Lage eines Profils: default = /opt/data, sonst /opt/data/profiles/<name>."""
+    if not profile or profile == "default":
+        return DEFAULT_HERMES_HOME
+    return os.path.join(DEFAULT_HERMES_HOME, "profiles", profile)
+
+
+def resolve_profile(cli_profile):
+    """Profil des Aufrufers bestimmen.
+
+    Reihenfolge: CLI --profile > ENV (HERMES_PROFILE/HERMES_PROFILE_NAME,
+    gleiche Konvention wie hermes_cli.profiles.current_profile_name) >
+    Ableitung aus HERMES_HOME (wie get_active_profile_name: default-Home
+    => "default", <root>/profiles/<name> => <name>). None, wenn nichts
+    erkennbar ist - dann bleibt die Verzeichnis-Sperre bewusst AUS (nur
+    WARNING), damit keine Konfigurationsluecke Dispatches blockiert.
+    """
+    cli = (cli_profile or "").strip().lower()
+    if cli:
+        return cli
+    env = (os.environ.get("HERMES_PROFILE")
+           or os.environ.get("HERMES_PROFILE_NAME") or "").strip().lower()
+    if env:
+        return env
+    home = os.path.normpath(hermes_home())
+    if home == os.path.normpath(DEFAULT_HERMES_HOME):
+        return "default"
+    if (os.path.basename(os.path.dirname(home)) == "profiles"
+            and PROFILE_ID_RE.match(os.path.basename(home) or "")):
+        return os.path.basename(home)
+    return None
+
+
+def _flow_list(raw):
+    """'[a, b]' -> ['a', 'b'] (JSON ist eine YAML-Teilmenge)."""
+    text = (raw or "").strip()
+    if not (text.startswith("[") and text.endswith("]")):
+        return None
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return None
+    return value if isinstance(value, list) else None
+
+
+def read_dispatch_config(config_path):
+    """dispatch.allowed_directories aus der Profil-Config lesen.
+
+    Das venv traegt kein PyYAML, daher ein minimaler, konservativer Parser
+    fuer genau die zwei Schreibweisen, die die Sektion setzt:
+
+        dispatch:
+          allowed_directories:
+          - homeassistant
+          - server-management
+
+        dispatch:
+          allowed_directories: [homeassistant, server-management]
+
+    Rueckgabe: Liste von Strings, oder None wenn Sektion/Key fehlt.
+    Keine Kommentare innerhalb der Liste, keine Schluessel nebeneinander
+    auf einer Zeile - beides absichtlich nicht unterstuetzt.
+    """
+    try:
+        with open(config_path, "r", encoding="utf-8", errors="replace") as fh:
+            lines = fh.read().splitlines()
+    except OSError as exc:
+        raise DispatchError(
+            "Profil-Config %s nicht lesbar (%s). Dispatch abgebrochen - "
+            "es wurde KEINE Session angelegt." % (config_path, exc)
+        )
+    in_dispatch = False
+    items = []
+    key_indent = None
+    for line in lines:
+        if not in_dispatch:
+            if line == "dispatch:":
+                in_dispatch = True
+            continue
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if indent == 0:
+            break  # naechste Top-Level-Sektion
+        if key_indent is None:
+            match = re.match(r"allowed_directories\s*:\s*(.*)$", stripped)
+            if match:
+                value = match.group(1).strip()
+                if value:
+                    return _flow_list(value)
+                key_indent = indent
+            continue
+        match = re.match(r"-\s*(\S.*)$", stripped)
+        if match and indent >= key_indent:
+            items.append(match.group(1).strip().strip("'\""))
+        else:
+            break
+    return items or None
+
+
+def enforce_profile_directory(profile, directory):
+    """Harte Profil-Verzeichnis-Sperre (dispatch.allowed_directories).
+
+    Eintraege in der Profil-Config sind Namen relativ zu
+    OC_INFRA_WORKSPACES ($WS/infrastructure, z. B. "homeassistant") oder
+    absolute Pfade (beginnen mit "/"). Erlaubt ist das Ziel-Verzeichnis
+    exakt oder als Unterverzeichnis eines Eintrags. Fehlt der Config-Key,
+    bleibt die Sperre AUS (Risiko-arme Einfuehrung, nur WARNING). Bei
+    Verstoß: klare Ablehnung - niemals stilles Umleiten.
+
+    Basis und Ziel werden vor dem Vergleich jeweils per os.path.realpath()
+    normalisiert - damit sind "../"-Ausbrueche und Symlink-Umwege wirkungslos.
+    """
+    if not profile:
+        log("WARNUNG: Profil nicht erkennbar (weder --profile noch "
+            "HERMES_PROFILE/HERMES_PROFILE_NAME noch HERMES_HOME-Ableitung). "
+            "Verzeichnis-Sperre ist AUS.")
+        return
+    config_path = os.path.join(profile_home(profile), "config.yaml")
+    allowed = read_dispatch_config(config_path)
+    if not allowed:
+        log("WARNUNG: %s definiert kein dispatch.allowed_directories - "
+            "Verzeichnis-Sperre ist AUS (Fallback-Verhalten)." % config_path)
+        return
+    bases = []
+    for name in allowed:
+        if not isinstance(name, str):
+            continue
+        raw = name.strip()
+        if raw.startswith("/"):
+            # Absoluter Eintrag: unverändert uebernehmen (erst startswith("/")
+            # pruefen, dann erst ggf. Strip - sonst wuerde der Strip den
+            # Absolutpfad-Zweig totlegen).
+            path = raw
+        else:
+            path = raw.strip("/")
+            if not path:
+                continue
+            if "/" in path:
+                parent = os.path.dirname(OC_INFRA_WORKSPACES)
+                path = parent + "/" + path
+            else:
+                path = OC_INFRA_WORKSPACES + "/" + path
+        bases.append(os.path.realpath(path))
+    bases = sorted(set(bases))
+    target = os.path.realpath(directory)
+    for base in bases:
+        if target == base or target.startswith(base + "/"):
+            return
+    raise DispatchError(
+        "PROFIL-SPERRE: Profil '%s' darf nicht nach '%s' dispatchen.\n"
+        "  Erlaubt sind nur: %s\n"
+        "  (Quelle: dispatch.allowed_directories in %s)\n"
+        "  Dispatch abgebrochen - es wurde KEINE Session angelegt."
+        % (profile, directory, (", ".join(bases) or "(leer)"), config_path)
     )
 
 
@@ -165,6 +420,89 @@ def parse_model_spec(spec):
     return model
 
 
+def message_text(message):
+    """Textinhalte einer OpenCode-Nachricht sammeln (parts bzw. content)."""
+    chunks = []
+    parts = message.get("parts")
+    if isinstance(parts, list):
+        for part in parts:
+            if isinstance(part, dict) and part.get("type") in (None, "text"):
+                text = part.get("text")
+                if isinstance(text, str) and text:
+                    chunks.append(text)
+    if not chunks:
+        content = message.get("content")
+        if isinstance(content, str) and content:
+            chunks.append(content)
+        elif isinstance(content, list):
+            for part in content:
+                if isinstance(part, dict):
+                    text = part.get("text")
+                    if isinstance(text, str) and text:
+                        chunks.append(text)
+    return "\n".join(chunks)
+
+
+def message_complete(message):
+    """Heuristik: Nachricht gilt als fertig, wenn ein Abschluss-Zeitpunkt
+    vorhanden ist. Fehlt das "completed"-Feld ganz (aeltere Server), wird die
+    Nachricht als vollstaendig behandelt - sonst wuerde --wait nie fertig.
+    """
+    stamp = message.get("time")
+    if isinstance(stamp, dict) and "completed" in stamp:
+        return bool(stamp.get("completed"))
+    return True
+
+
+def form_question(form):
+    """Fragetext eines offenen Formulars best-effort extrahieren."""
+    for key in ("title", "message", "question", "prompt"):
+        value = form.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    fields = form.get("fields") or form.get("parts")
+    if isinstance(fields, list):
+        for field in fields:
+            if isinstance(field, dict):
+                for key in ("title", "message", "label", "question"):
+                    value = field.get(key)
+                    if isinstance(value, str) and value.strip():
+                        return value.strip()
+    return ""
+
+
+def print_answer(args, sid, text):
+    """Antwort im festen Blockformat ausgeben (--json: als JSON)."""
+    if args.json:
+        print(json.dumps({"sid": sid, "answer": text}, ensure_ascii=False))
+        return
+    print("ANSWER_BEGIN")
+    sys.stdout.write(text if text.endswith("\n") else text + "\n")
+    print("ANSWER_END")
+    print("ANSWER_CHARS=%d" % len(text))
+
+
+def wait_for_answer(client, sid, since_ms, wait_seconds):
+    """Nach dem Versand auf die Antwort pollen.
+
+    Rueckgabe: ("answer", text) | ("form", form_dict) | ("timeout", None).
+    Reihenfolge der Pruefung: erst Formular (Rueckfrage blockiert den Turn),
+    dann vollstaendige Assistant-Antwort nach since_ms.
+    """
+    deadline = time.time() + wait_seconds
+    while True:
+        form = client.pending_form(sid)
+        if form is not None:
+            return ("form", form)
+        answer = client.last_assistant_answer(sid, since_ms)
+        if answer is not None and answer.strip():
+            return ("answer", answer)
+        remaining = deadline - time.time()
+        if remaining <= 0:
+            return ("timeout", None)
+        time.sleep(min(POLL_INTERVAL, remaining))
+
+
 class OpenCodeClient(object):
     def __init__(self, base_url, password, timeout=45):
         self.base_url = base_url.rstrip("/")
@@ -195,9 +533,18 @@ class OpenCodeClient(object):
                 pass
             return exc.code, self._parse(raw)
         except urllib.error.URLError as exc:
+            if isinstance(exc.reason, (socket.timeout, TimeoutError)):
+                raise TimeoutDispatchError(
+                    "Zeitueberschreitung beim API-Aufruf (%s %s)." % (method, path)
+                )
             raise DispatchError(
                 "OpenCode nicht erreichbar (%s). Versand nicht moeglich - "
                 "nochmal versuchen ist gefahrlos." % exc.reason
+            )
+        except (socket.timeout, TimeoutError) as exc:
+            raise TimeoutDispatchError(
+                "Zeitueberschreitung beim API-Aufruf (%s %s): %s"
+                % (method, path, exc)
             )
 
     @staticmethod
@@ -243,8 +590,45 @@ class OpenCodeClient(object):
                 return True
         return False
 
-    def pending_form_id(self, sid):
-        """Form-ID, wenn auf dieser Session ein Formular auf Antwort wartet.
+    def get_session_messages(self, sid, limit=100):
+        """Nachrichten einer Session als Liste (leer, wenn nicht abrufbar)."""
+        status, payload = self.request(
+            "GET", "/api/session/%s/message?limit=%d" % (sid, limit)
+        )
+        if status != 200:
+            return []
+        messages = payload.get("data") if isinstance(payload, dict) else payload
+        return messages if isinstance(messages, list) else []
+
+    def last_assistant_answer(self, sid, since_ms):
+        """Letzte VOLLSTAENDIGE Assistant-Antwort (nach since_ms), oder None.
+
+        since_ms ist der Versand-Zeitpunkt in Millisekunden; Nachrichten mit
+        frueherem Zeitstempel werden ignoriert. Fehlt der Zeitstempel, wird
+        die Nachricht toleriert (best-effort, kein hartes Kriterium).
+        """
+        best = None
+        best_created = -1
+        for message in self.get_session_messages(sid):
+            if not isinstance(message, dict):
+                continue
+            role = message.get("role") or message.get("type")
+            if role != "assistant":
+                continue
+            created = ((message.get("time") or {}).get("created")) or 0
+            if since_ms and created and created < since_ms:
+                continue
+            if not message_complete(message):
+                continue
+            text = message_text(message)
+            if not text.strip():
+                continue
+            if created >= best_created:
+                best, best_created = text, created
+        return best
+
+    def pending_form(self, sid):
+        """Ganzes Formular-Dict, wenn auf dieser Session ein Formular wartet.
 
         Genau das ist der Fall, wenn der Vater (Nutzer) auf eine Rueckfrage
         antwortet: die Facharbeiter-Session blockiert im Formular und wartet.
@@ -259,7 +643,14 @@ class OpenCodeClient(object):
             return None
         for form in data:
             if isinstance(form, dict) and form.get("id"):
-                return form["id"]
+                return form
+        return None
+
+    def pending_form_id(self, sid):
+        """Form-ID, wenn auf dieser Session ein Formular auf Antwort wartet."""
+        form = self.pending_form(sid)
+        if form is not None:
+            return form.get("id")
         return None
 
     def agent_model(self, agent):
@@ -354,9 +745,19 @@ class OpenCodeClient(object):
         return sid
 
     def fire_prompt(self, sid, text):
-        status, payload = self.request(
-            "POST", "/api/session/%s/prompt" % sid, {"text": text}
-        )
+        try:
+            status, payload = self.request(
+                "POST", "/api/session/%s/prompt" % sid, {"text": text}
+            )
+        except TimeoutDispatchError:
+            # Der Versand kann trotzdem beim Server angekommen sein. Deshalb
+            # KEIN automatischer Retry und kein Traceback: die Session existiert
+            # und laeuft weiter - die Antwort spaeter mit --collect abholen.
+            raise DispatchError(
+                "Zeitueberschreitung beim Senden. Die Session %s existiert und "
+                "laeuft weiter. Nichts erneut senden - spaeter mit --collect %s "
+                "abholen." % (sid, sid)
+            )
         if status not in (200, 201, 202):
             raise DispatchError(
                 "POST /api/session/%s/prompt lieferte HTTP %s: %s"
@@ -570,14 +971,39 @@ def emit(args, sid, status, prompt_state, title, directory):
         print("DIRECTORY=%s" % directory)
 
 
+def collect_answer(args):
+    """--collect SID: letzte Assistant-Antwort einer bestehenden Session holen.
+
+    Rein lesend - kein Lock, keine Registry-Aenderung, kein Versand.
+    """
+    sid = (args.collect or "").strip()
+    client = OpenCodeClient(resolved_base_url(args), load_password())
+    if not client.session_exists(sid):
+        log("FEHLER: Session %s existiert nicht (mehr). Nichts abgeholt." % sid)
+        return 1
+    answer = client.last_assistant_answer(sid, None)
+    if not answer or not answer.strip():
+        log("FEHLER: Session %s enthaelt keine vollstaendige Assistant-Antwort. "
+            "Laesst die Session noch laufen? Spaeter erneut abholen." % sid)
+        return 1
+    if args.json:
+        print(json.dumps({"sid": sid, "answer": answer}, ensure_ascii=False))
+    else:
+        print("SID=%s" % sid)
+        print_answer(args, sid, answer)
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Idempotenter OpenCode-Dispatch (Session anlegen + Prompt feuern)."
     )
-    parser.add_argument("--dir", "--directory", dest="directory", required=True,
-                        help="Workspace-Verzeichnis fuer location.directory")
-    parser.add_argument("--title", required=True,
-                        help='Session-Titel, z. B. "H: Kurztitel 20261013-1930"')
+    parser.add_argument("--dir", "--directory", dest="directory", default=None,
+                        help="Workspace-Verzeichnis fuer location.directory "
+                             "(erforderlich, ausser bei --collect)")
+    parser.add_argument("--title", default=None,
+                        help='Session-Titel, z. B. "H: Kurztitel 20261013-1930" '
+                             "(erforderlich, ausser bei --collect)")
     parser.add_argument("--task-file", default=None,
                         help="Datei mit dem Auftrag ('-' = stdin). Empfohlen.")
     parser.add_argument("--text", default=None,
@@ -591,10 +1017,11 @@ def main(argv=None):
                         help="Explizites Modell provider/modelID[#variant], z. B. "
                              "'opencode/space-bunny-free#high'. Ueberschreibt --agent.")
     parser.add_argument("--base-url",
-                        default=os.environ.get(
-                            "OPENCODE_BASE_URL",
-                            "http://coder-carstenmueller2002-infrastructure:49374",
-                        ))
+                        default=None,
+                        help="Basis-URL des OpenCode-Servers. Default: aus --dir "
+                             "abgeleitet (general/tabletten -> General-Container, "
+                             "sonst Infrastructure-Container). OC_SERVER_URL "
+                             "ueberschreibt das Mapping fuer alle Verzeichnisse.")
     parser.add_argument("--force-prompt", action="store_true",
                         help="Prompt erneut feuern (Fortsetzung)")
     parser.add_argument("--sid", default=None,
@@ -604,10 +1031,64 @@ def main(argv=None):
                         help="Nur Status zeigen, nichts aendern")
     parser.add_argument("--recover-minutes", type=int, default=30,
                         help="Healing-Fenster fuer verwaiste Sessions (Default 30)")
+    parser.add_argument("--wait", type=int, default=0, metavar="SECONDS",
+                        help="Nach PROMPT=sent bis zu SECONDS Sekunden auf die "
+                             "Antwort warten (Poll alle 5 s, Default 0 = aus). "
+                             "Exit 0 = Antwort (ANSWER-Block), Exit 4 = Wartefrist "
+                             "abgelaufen (STATUS=waiting), Exit 5 = Rueckfrage/"
+                             "Formular offen (FORM=/FRAGE=).")
+    parser.add_argument("--collect", metavar="SID", default=None,
+                        help="Letzte vollstaendige Assistant-Antwort der Session "
+                             "SID abholen (kein Versand; --dir/--title nicht "
+                             "noetig). Exit 1, wenn Session fehlt oder keine "
+                             "Antwort vorliegt.")
     parser.add_argument("--json", action="store_true", help="Ausgabe als JSON")
+    parser.add_argument("--profile", default=None,
+                        help="Profil fuer die Verzeichnis-Sperre (dispatch."
+                             "allowed_directories). Default: Ableitung aus "
+                             "HERMES_PROFILE bzw. HERMES_HOME.")
     args = parser.parse_args(argv)
 
-    directory = args.directory.rstrip("/")
+    if args.wait < 0:
+        parser.error("--wait braucht einen Wert >= 0 (Sekunden).")
+
+    # --collect ist ein eigenes, rein lesendes Kommando ohne Dispatch-Pflichten.
+    if args.collect:
+        return collect_answer(args)
+
+    if not args.directory or not args.title:
+        parser.error("--dir und --title sind erforderlich (ausser bei --collect).")
+
+    directory = (args.directory or "").strip()
+    _REPO = "/home/carstenmueller2002/opencode-coder-env"
+    if directory.startswith("/opt/data"):
+        directory = _REPO + directory[len("/opt/data"):]
+        log("Verzeichnis normalisiert: /opt/data -> %s" % _REPO)
+    # Pfad ZUERST auf die echte Lage normalisieren (loest auch "../" und
+    # Symlinks auf), DANN pruefen, DANN ausschliesslich mit diesem realpath
+    # weiterarbeiten (Versand und Registry). Bewusst KEIN stilles Umleiten
+    # mehr: die fruehere Zwangsumleitung auf einen festen Workspace war der
+    # Grund, warum Dispatches ins Repo-Root unmoeglich wurden.
+    directory = os.path.realpath(directory)
+    # HINTERGRUND (12.11.2026): Der OpenCode-Server loescht STUMM alle Sessions
+    # eines Verzeichnisses, sobald dessen Location-Service evicted wird und das
+    # Verzeichnis kein verwaltetes Workspace-Verzeichnis im Server-Container
+    # ist. Deshalb gilt hier strikt: erlaubt ist nur das Repo-Root selbst
+    # (_REPO) und JEDES Verzeichnis darunter; alles ausserhalb wird abgelehnt.
+    if directory != _REPO and not directory.startswith(_REPO + "/"):
+        raise DispatchError(
+            "Verzeichnis ausserhalb des Repo-Roots: %s. Erlaubt sind nur %s "
+            "und Verzeichnisse darunter. Dispatch abgebrochen - es wurde "
+            "KEINE Session angelegt." % (directory, _REPO)
+        )
+    # PROFIL-SPERRE (19.11.2026): harte Trennung der Dispatch-Profile.
+    # Profil aus --profile > HERMES_PROFILE/HERMES_PROFILE_NAME >
+    # HERMES_HOME-Ableitung, geprueft gegen dispatch.allowed_directories
+    # der Profil-Config. Verstoß = klare Ablehnung (Exit 3), niemals ein
+    # stilles Umleiten in ein anderes Verzeichnis.
+    profile = resolve_profile(args.profile)
+    log("Profil: %s (HERMES_HOME: %s)" % (profile or "UNBEKANNT", hermes_home()))
+    enforce_profile_directory(profile, directory)
     text = read_task_text(args).strip()
     if not text:
         raise DispatchError("Leerer Auftrag - Dispatch abgebrochen.")
@@ -615,7 +1096,7 @@ def main(argv=None):
     # OpenCode-Container, nicht im Hermes-Container. Validiert wird stattdessen
     # gegen die Verzeichnisse, die der OpenCode-Server kennt (siehe unten).
 
-    client = OpenCodeClient(args.base_url, load_password())
+    client = OpenCodeClient(resolved_base_url(args), load_password())
     # Modell VOR allem anderen festlegen. Ohne diesen Schritt erbt die Session den
     # Server-Default (/api/model/default), der nicht setzbar und nicht ueberwacht
     # ist - genau so kam am 14.10.2026 ein unbrauchbares Modell in den Lauf.
@@ -627,6 +1108,10 @@ def main(argv=None):
         model_source = "Tier @%s" % args.agent
     log("Modell: %s (aus %s)" % (model_ref(wanted_model), model_source))
     key = task_key(directory, text)
+
+    sent_sid = None
+    sent_status = None
+    since_ms = None
 
     with Lock():
         registry = load_registry()
@@ -678,6 +1163,8 @@ def main(argv=None):
                     "directory": directory,
                     "created_at": int(time.time()),
                     "adopted": True,
+                    "profile": profile,
+                    "home": hermes_home(),
                 }
                 save_registry(registry)
 
@@ -693,8 +1180,8 @@ def main(argv=None):
                 sid = pending_sid
                 status = "adopted-form"
                 log(
-                    "Offenes Formular %s auf Session %s uebernommen - Antwort "
-                    "wird dorthin geschrieben, keine neue Session."
+                    "Offenes Formular %s auf Session %s uebernommen - der Prompt "
+                    "wird gesperrt, bis die Rueckfrage beantwortet ist."
                     % (pending_form, sid)
                 )
                 registry[key] = {
@@ -703,6 +1190,8 @@ def main(argv=None):
                     "directory": directory,
                     "created_at": int(time.time()),
                     "adopted": True,
+                    "profile": profile,
+                    "home": hermes_home(),
                 }
                 save_registry(registry)
 
@@ -723,6 +1212,8 @@ def main(argv=None):
                 "directory": directory,
                 "created_at": int(time.time()),
                 "prompted_at": None,
+                "profile": profile,
+                "home": hermes_home(),
             }
             save_registry(registry)
             log("Session %s angelegt und registriert (%s)." % (sid, key))
@@ -730,6 +1221,36 @@ def main(argv=None):
         if args.dry_run:
             emit(args, sid, status or "existing", "dry-run", args.title, directory)
             return 0
+
+        # FORMULAR-SPERRE (Live-Bug 20.11.2026): Eine per adopt_pending_form()
+        # uebernommene - oder sonstwie gewaehlte - bestehende Session mit
+        # OFFENEM Formular blockiert auf die Antwort einer Rueckfrage. Ein
+        # neuer Prompt wuerde diese Antwort ueberholen und den laufenden Turn
+        # zerstoeren. Deshalb: kein Prompt, Exit 5 mit dem Formular. Nur ein
+        # ausdrueckliches --force-prompt umgeht die Sperre (mit Warnung).
+        if status != "new":
+            open_form = None
+            try:
+                open_form = client.pending_form(sid)
+            except Exception as exc:
+                log("Formular-Check fehlgeschlagen (%s) - Fahrt wird "
+                    "fortgesetzt." % exc)
+            if open_form and open_form.get("id"):
+                form_id = open_form["id"]
+                if args.force_prompt:
+                    log("WARNUNG: --force-prompt ueberschreibt das offene "
+                        "Formular %s auf Session %s bewusst." % (form_id, sid))
+                else:
+                    frage = form_question(open_form)
+                    frage = " ".join(frage.split()) if frage else ""
+                    if len(frage) > 500:
+                        frage = frage[:497] + "..."
+                    emit(args, sid, "form", "skipped", args.title, directory)
+                    log("Offenes Formular %s (Session %s) - kein Prompt "
+                        "gesendet, erst antworten." % (form_id, sid))
+                    print("FORM=%s" % form_id)
+                    print("FRAGE=%s" % (frage or "-"))
+                    return 5
 
         if status != "new":
             # Bestehende Session (reused/adopted/explicit): Modell ebenfalls
@@ -763,6 +1284,7 @@ def main(argv=None):
                 + "\n\n(Fortsetzung: Der vorige Auftrag wurde bereits ausgefuehrt. "
                 "Bitte nur die neue Anweisung bearbeiten.)"
             )
+        since_ms = int(time.time() * 1000)
         try:
             client.fire_prompt(sid, prompt_text)
         except DispatchError as exc:
@@ -776,8 +1298,33 @@ def main(argv=None):
         entry["prompted_at"] = int(time.time())
         save_registry(registry)
 
-        emit(args, sid, status or "reused", "sent", args.title, directory)
-        return 0
+        sent_sid = sid
+        sent_status = status or "reused"
+
+    # Warten auf die Antwort bewusst AUSSERHALB des Locks: die kritische
+    # Sektion (Anlegen + Senden + Registry) ist abgeschlossen; eine laengere
+    # Wartezeit darf andere Dispatches nicht blockieren.
+    if args.wait > 0:
+        outcome, payload = wait_for_answer(client, sent_sid, since_ms, args.wait)
+        if outcome == "answer":
+            emit(args, sent_sid, sent_status, "sent", args.title, directory)
+            print_answer(args, sent_sid, payload)
+            return 0
+        if outcome == "form":
+            form_id = payload.get("id") or "-"
+            emit(args, sent_sid, "form", "sent", args.title, directory)
+            log("Offenes Formular %s - Rueckfrage wartet auf die Antwort."
+                % form_id)
+            print("FORM=%s" % form_id)
+            print("FRAGE=%s" % (form_question(payload) or "-"))
+            return 5
+        emit(args, sent_sid, "waiting", "sent", args.title, directory)
+        log("--wait abgelaufen. Die Session %s laeuft weiter; spaeter mit "
+            "--collect %s abholen." % (sent_sid, sent_sid))
+        return 4
+
+    emit(args, sent_sid, sent_status, "sent", args.title, directory)
+    return 0
 
 
 if __name__ == "__main__":

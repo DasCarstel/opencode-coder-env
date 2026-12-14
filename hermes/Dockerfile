@@ -99,4 +99,53 @@ RUN set -eux; \
     PATH="/opt/node/bin:$PATH" npm prune --omit=dev; \
     rm -rf src tests scripts .github
 
+# --- Request-Body-Limit des API-Servers (Open WebUI mit Bildern) -------------
+# gateway/platforms/api_server.py begrenzt Request-Bodies fest auf 10 MB
+# (MAX_REQUEST_BYTES). Open WebUI schickt Bilder als base64 im Body von
+# /v1/chat/completions — zwei normale Screenshots ueberschreiten die 10 MB und
+# Hermes antwortet mit HTTP 413 {"code": "body_too_large"}, was in Open WebUI
+# als "Request body too large" ankommt. Der Patch macht das Limit per ENV
+# konfigurierbar (compose: HERMES_API_MAX_REQUEST_BYTES); ohne die ENV bleibt
+# es beim Upstream-Default von 10 MB. Der Patch bricht den Build ab, wenn
+# Upstream die Zeile umformuliert hat.
+COPY scripts/patch_api_body_limit.py /tmp/patch_api_body_limit.py
+RUN python /tmp/patch_api_body_limit.py \
+    && rm -f /tmp/patch_api_body_limit.py
+
+# --- Stall-Guard: deutsche Ankuendigungen und Nutzer-Absicht -----------------
+# Ein Turn, der ohne Werkzeugaufruf mit "Ich trage das jetzt ein." endet, war
+# fuer den Guard unsichtbar: seine Muster sind englisch/thai. Patch 1 ergaenzt
+# deutsche Formulierungen, Patch 2 prueft zusaetzlich die Absicht in der
+# Nutzer-Nachricht (faengt auch "Lass mich das kurz machen.").
+COPY scripts/patch_stall_guard_german.py /tmp/patch_stall_guard_german.py
+RUN python /tmp/patch_stall_guard_german.py \
+    && rm -f /tmp/patch_stall_guard_german.py
+
+COPY scripts/patch_stall_guard_user_intent.py /tmp/patch_stall_guard_user_intent.py
+RUN python /tmp/patch_stall_guard_user_intent.py \
+    && rm -f /tmp/patch_stall_guard_user_intent.py
+
+# --- Doppelte Schreibvorgaenge im selben Turn verhindern ---------------------
+# YAZIO-Schreibaufrufe liefen dreimal identisch durch (= drei Portionen).
+# Der Patch sperrt den zweiten erfolgreichen Aufruf mit identischen Argumenten.
+COPY scripts/patch_tool_dedupe_guard.py /tmp/patch_tool_dedupe_guard.py
+RUN python /tmp/patch_tool_dedupe_guard.py \
+    && rm -f /tmp/patch_tool_dedupe_guard.py
+
+# --- ntfy: eigenes Topic pro Cron-Job ---------------------------------------
+# Der ntfy-Adapter faellt bei publish_topic auf das Abo-Topic zurueck, dadurch
+# publiziert auch ein Job mit deliver "ntfy:timer" auf das Abo-Topic "hermes".
+# Ohne den Fallback greift send() auf die chat_id des Ziels zurueck — bei
+# Antworten identisch, bei Cron-Jobs das gewuenschte Topic.
+COPY scripts/patch_ntfy_publish_topic.py /tmp/patch_ntfy_publish_topic.py
+RUN python /tmp/patch_ntfy_publish_topic.py \
+    && rm -f /tmp/patch_ntfy_publish_topic.py
+
+# --- ntfy: Titelzeile "TITLE: …" wird zum Push-Titel ------------------------
+# Ohne Titel erscheint jede Nachricht auf dem Handy unter dem Topic-Namen.
+# Der Patch macht die erste Zeile "TITLE: <Thema>" zum Header X-Title.
+COPY scripts/patch_ntfy_message_title.py /tmp/patch_ntfy_message_title.py
+RUN python /tmp/patch_ntfy_message_title.py \
+    && rm -f /tmp/patch_ntfy_message_title.py
+
 USER hermes
