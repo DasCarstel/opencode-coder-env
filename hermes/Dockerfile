@@ -5,6 +5,17 @@ USER root
 # OpenCode-MCP installieren
 RUN npm install -g opencode-mcp@3.0.0
 
+# --- ssh-mcp (tufantunc/ssh-mcp, stdio) --------------------------------------
+# Community-SSH-MCP fuer die Host-Profile (server-management, cleve, general):
+# SOUL-Regel „SSH nur ueber ssh-mcp" — ohne das Binary parkt die MCP-Discovery
+# alle ssh-mcp-Eintraege mit FileNotFoundError (Kosten ca. 1,8 s pro Start).
+# npm install -g legt das Bin unter dem npm-global-prefix ab; damit es in jedem
+# Fall im Discovery-PATH liegt, zeigt ein Symlink auf /usr/local/bin (dort
+# liegen auch ocis-mcp-server und uvx — bewaehrte PATH-Position).
+ARG SSH_MCP_VERSION=2.33.0
+RUN npm install -g "ssh-mcp@${SSH_MCP_VERSION}" \
+    && ln -sf "$(npm prefix -g)/bin/ssh-mcp" /usr/local/bin/ssh-mcp
+
 # --- Picnic-MCP (ivo-toby/mcp-picnic) ----------------------------------------
 # Supermarkt-Bestellungen ueber die Picnic-API (DE/NL/FR). Laeuft per stdio wie
 # spotify/yazio; gestartet wird ueber /opt/data/picnic/run.sh, das die

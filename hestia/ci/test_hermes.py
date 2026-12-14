@@ -33,6 +33,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import types
 
 BACKEND = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "backend")
@@ -402,6 +403,105 @@ def main():
         check("fehlender skills-Key wird angelegt",
               fresh["skills"]["disabled"] == ["nur-sot"], str(fresh))
 
+    print("\n[12b] apply-hermes.sh: mcp-merge.py — additiv + expliziter Prune")
+    # Der eingebettete mcp-merge.py (Schritt 4c) darf nur löschen, was in der
+    # Prune-Liste `remove:` der Registry steht; ein nur aus `servers`
+    # gelöschter Name muss in der Live-Config überleben, live-only-Server
+    # (bons, spotify, google-calendar) dürfen NIE verschwinden.
+    mcp_merge_heredoc = re.search(r"cat >\"\$WORK/mcp-merge\.py\" <<'PY'\n(.*?)\nPY\n",
+                                  script_src, re.S)
+    mcp_merge_fn = re.search(r"def merge_registry_into_config\(registry, cfg\):"
+                             r".*?return added, updated, removed\n", script_src, re.S)
+    if mcp_merge_heredoc is None or mcp_merge_fn is None:
+        check("mcp-merge.py / Merge-Funktion aus apply-hermes.sh extrahiert",
+              False, "heredoc oder Funktion nicht gefunden")
+    else:
+        # Syntax-Check des kompletten eingebetteten Skripts (fängt Argument-
+        # Fehler-Klasse wie 5fbe084: Skript muss als Datei lauffähig sein).
+        ok, detail = True, ""
+        try:
+            compile(mcp_merge_heredoc.group(1), "mcp-merge.py", "exec")
+        except SyntaxError as exc:
+            ok, detail = False, str(exc)
+        check("mcp-merge.py heredoc kompiliert", ok, detail)
+        # Aufrufpfad statisch sichern: zwei Dateipfade als Argumente, kein stdin.
+        check("mcp-merge.py liest zwei sys.argv-Pfade",
+              "sys.argv[1], sys.argv[2]" in script_src)
+        check("mcp-merge.py Funktion wird aufgerufen",
+              "merge_registry_into_config(registry, cfg)" in script_src)
+
+        ns_mcp = {}
+        exec(mcp_merge_fn.group(0), ns_mcp)  # reine Merge-Logik, kein YAML/Netz
+        merge_mcp = ns_mcp["merge_registry_into_config"]
+
+        def merged_keys(registry, mcp_servers):
+            cfg = {"mcp_servers": json.loads(json.dumps(mcp_servers))}
+            merge_mcp(registry, cfg)
+            return set(cfg["mcp_servers"])
+
+        base = {
+            "homeassistant-kleve": {"type": "http", "url": "http://192.168.178.52/api/mcp"},
+            "bons": {"type": "http", "url": "https://bons"},
+            "spotify": {"command": "/opt/data/spotify/run.sh"},
+            "google-calendar": {"command": "uvx google-calendar-mcp"},
+            "super-productivity": {"type": "http", "url": "https://old"},
+        }
+        registry = {"servers": {"super-productivity": {"type": "http", "url": "https://neu"}},
+                    "remove": ["homeassistant-kleve"]}
+        added, updated, removed = merge_mcp(registry, {"mcp_servers": dict(base)})
+        check("Prune: Registry-'remove' löscht genau diesen Eintrag",
+              (added, updated, removed) == (0, 1, 1), f"{added}/{updated}/{removed}")
+        keys = merged_keys(registry, base)
+        check("homeassistant-kleve verschwindet aus Live-Config",
+              "homeassistant-kleve" not in keys, str(keys))
+        check("live-only-Server bleiben unangetastet (bons/spotify/google-calendar)",
+              {"bons", "spotify", "google-calendar"} <= keys, str(keys))
+        cfg_upd = {"mcp_servers": json.loads(json.dumps(base))}
+        merge_mcp(registry, cfg_upd)
+        check("Registry-Server überschreibt gleichnamigen",
+              cfg_upd["mcp_servers"]["super-productivity"]
+              == {"type": "http", "url": "https://neu"},
+              str(cfg_upd["mcp_servers"].get("super-productivity")))
+
+        check("neuer Registry-Server wird ergänzt",
+              merged_keys({"servers": {"neu-server": {"type": "http"}}, "remove": []},
+                          base) >= {"neu-server"} | {"bons"})
+        check("remove mit Teil-Treffer ('weg' fehlt, 'bons' genannt): kein Fehler",
+              merge_mcp({"servers": {"a": {"b": 1}}, "remove": ["weg", "bons"]},
+                        {"mcp_servers": {"bons": {}}}) == (1, 0, 1))
+        check("remove 'bons' entfernt nur, wenn explizit genannt",
+              "bons" not in merged_keys({"servers": {"a": {"b": 1}},
+                                         "remove": ["bons"]}, {"mcp_servers": {"bons": {}}}),
+              "explizit genannt — erlaubt, aber nur dann")
+
+        # Idempotenz: zweiter Lauf ändert nichts mehr.
+        cfg_once = {"mcp_servers": json.loads(json.dumps(base))}
+        merge_mcp(registry, cfg_once)
+        cfg_twice = json.loads(json.dumps(cfg_once))
+        merge_mcp(registry, cfg_twice)
+        check("Idempotenz: zweiter Merge-Lauf ändert nichts",
+              cfg_once == cfg_twice and
+              "homeassistant-kleve" not in cfg_twice["mcp_servers"],
+              str(cfg_twice["mcp_servers"]))
+
+        # Fehlerfälle: Widerspruch servers/remove, remove keine Liste.
+        for bad_registry, name in (
+                ({"servers": {"x": {"a": 1}}, "remove": ["x"]},
+                 "Name in servers UND remove abgelehnt"),
+                ({"servers": {"x": {"a": 1}}, "remove": "x"},
+                 "remove als String abgelehnt"),
+                ({"servers": {"x": {"a": 1}}, "remove": [42]},
+                 "remove mit Nicht-Name abgelehnt"),
+                ({"remove": []}, "Registry ohne 'servers' abgelehnt"),
+                ({"servers": {"x": "keine-map"}, "remove": []},
+                 "Registry-Eintrag keine Map abgelehnt"),
+        ):
+            try:
+                merge_mcp(bad_registry, {"mcp_servers": {}})
+                check(name, False, "kein ValueError")
+            except ValueError:
+                check(name, True)
+
     print("\n[13] Fastpath hardening")
     # Statische Offline-Prüfung: apply-hermes.sh muss die Fastpath-Skripte und
     # Skills installieren, das Service-Passwort Hermes-only aus OpenBao syncen
@@ -592,6 +692,102 @@ def main():
     check("Trim-Selektion: leerer Glob → nichts zu löschen, kein Fehler",
           proc.returncode == 0 and proc.stdout.strip() == "",
           (proc.stdout + proc.stderr).strip())
+
+    print("\n[16] apply-hermes.sh: Profil-.env-Sync aus der Haupt-.env (6a)")
+    # Hermes liest die Keys eines Profils NUR aus seiner eigenen .env —
+    # später ergänzte Keys der Haupt-.env fehlten deshalb in den Profilen.
+    # Der eingebettete sync-env.py (Schritt 6a) merged die Haupt-.env ADDITIV
+    # in jede Profil-.env: Keys der Haupt-.env ergänzen/aktualisieren,
+    # profil-eigene Keys bleiben, kleve wird nie angefasst, kein Wert im Log.
+    sync_heredoc = re.search(r"cat >\"\$WORK/sync-env\.py\" <<'PY'\n(.*?)\nPY\n",
+                             sh_src, re.S)
+    if sync_heredoc is None:
+        check("sync-env.py aus apply-hermes.sh extrahiert", False,
+              "heredoc nicht gefunden")
+    else:
+        sync_src = sync_heredoc.group(1)
+        ok, detail = True, ""
+        try:
+            compile(sync_src, "sync-env.py", "exec")
+        except SyntaxError as exc:
+            ok, detail = False, str(exc)
+        check("sync-env.py heredoc kompiliert", ok, detail)
+
+        # Statisch: kleve-Ausschluss, Rechte, Fail-safe, Idempotenz, Log-Sicherheit.
+        check("sync-env.py wird je Profil mit der Haupt-.env aufgerufen",
+              'python3 "$WORK/sync-env.py" "$WORK/main.env"' in sh_src)
+        check("kleve wird im .env-Sync explizit übersprungen (nie lesen/schreiben)",
+              re.search(r'if \[\[ "\$P_NAME" == "kleve" \]\]; then\n\s*echo "  → \[\$P_NAME\] \.env-Sync übersprungen',
+                        sh_src) is not None)
+        check("Profil-.env bekommt Owner 10000:10000 + 0600",
+              "chown 10000:10000 $P_ENV && chmod 600 $P_ENV" in sh_src)
+        check("Fail-safe: unlesbare/leere Haupt-.env bricht den Apply nicht ab",
+              "nicht lesbar/leer — Profil-.env-Sync übersprungen" in sh_src)
+        check("Idempotenz: unveränderte .env wird nicht zurückgeschrieben (cmp -s)",
+              "! cmp -s" in sh_src)
+        check("keine Werte im Log: sync-env.py schreibt nur Zahlen nach stderr",
+              "added=" in sync_src and "sys.stdout.write" not in sync_src)
+
+        # Funktionaler Trockentest mit Fixtures (kein Netz, kein Container):
+        # gemeinsamer Key aktualisiert, fehlender angehängt, profil-eigener
+        # Key + export-Form + Kommentare bleiben, nur Zahlen im stderr.
+        with tempfile.TemporaryDirectory() as tmp:
+            main_env = os.path.join(tmp, "main.env")
+            prof_env = os.path.join(tmp, "profil.env")
+            out_env = os.path.join(tmp, "profil.new.env")
+            with open(main_env, "w", encoding="utf-8") as fh:
+                fh.write("# Haupt-.env\n"
+                         "COMMON_A=wert-a1\n"
+                         "COMMON_B=geheim-b1\n"
+                         "NEW_C=neu-c1\n")
+            with open(prof_env, "w", encoding="utf-8") as fh:
+                fh.write("# Profil-.env\n"
+                         "COMMON_B=geheim-b-alt\n"
+                         "PROFIL_D=nur-profil\n"
+                         "export EXPORTED_E=bleibt\n")
+            sync_file = os.path.join(tmp, "sync-env.py")
+            with open(sync_file, "w", encoding="utf-8") as fh:
+                fh.write(sync_src)
+            proc = subprocess.run(
+                [sys.executable, sync_file, main_env, prof_env, out_env, "test"],
+                capture_output=True, text=True)
+            with open(out_env, encoding="utf-8") as fh:
+                merged = fh.read()
+            check("Merge: gemeinsamer Key aktualisiert (Haupt-.env gewinnt)",
+                  "COMMON_B=geheim-b1" in merged, merged)
+            check("Merge: fehlender Key der Haupt-.env angehängt",
+                  "NEW_C=neu-c1" in merged)
+            check("Merge: fehlender Key ohne export bleibt wörtlich",
+                  "COMMON_A=wert-a1" in merged)
+            check("Merge: profil-eigener Key bleibt (nichts gelöscht)",
+                  "PROFIL_D=nur-profil" in merged)
+            check("Merge: export-Form erhalten", "export EXPORTED_E=bleibt" in merged)
+            check("Merge: Kommentare der Profil-.env bleiben",
+                  merged.startswith("# Profil-.env\n"), merged[:40])
+            check("Merge: nur Zahlen im stderr, kein Key-Wert",
+                  proc.returncode == 0 and "added=2 updated=1 kept=2" in proc.stderr
+                  and "geheim" not in proc.stderr and "wert-a1" not in proc.stderr
+                  and "neu-c1" not in proc.stderr, proc.stderr.strip())
+
+            # Idempotenz: zweiter Lauf mit dem Ergebnis als Input → byte-identisch.
+            out2 = os.path.join(tmp, "profil.new2.env")
+            proc2 = subprocess.run(
+                [sys.executable, sync_file, main_env, out_env, out2, "test"],
+                capture_output=True, text=True)
+            with open(out2, encoding="utf-8") as fh:
+                merged2 = fh.read()
+            check("Idempotenz: zweiter Lauf byte-identisch, added=0 updated=0",
+                  proc2.returncode == 0 and merged2 == merged
+                  and "added=0 updated=0" in proc2.stderr, proc2.stderr.strip())
+
+            # Fail-safe: fehlende Haupt-.env → Exit 2, klare Warnung, kein Absturz.
+            proc3 = subprocess.run(
+                [sys.executable, sync_file,
+                 os.path.join(tmp, "fehlt.env"), prof_env, out2, "test"],
+                capture_output=True, text=True)
+            check("Fail-safe: fehlende Haupt-.env → Exit 2 mit klarer Warnung",
+                  proc3.returncode == 2 and "nicht lesbar" in proc3.stderr,
+                  (proc3.stdout + proc3.stderr).strip())
 
     return 1 if fails else 0
 

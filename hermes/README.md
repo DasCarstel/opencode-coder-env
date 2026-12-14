@@ -12,7 +12,7 @@ Details und Betrieb: [`../docs/hermes.md`](../docs/hermes.md).
 | Datei | Inhalt |
 |-------|--------|
 | [`Dockerfile`](Dockerfile) | Basis-Image `nousresearch/hermes-agent:latest` + `opencode-mcp@3.0.0` + `ocis-mcp-server` v1.1.0 + uv/uvx 0.13.15 unter `/usr/local/bin` + node 26.12.1 unter `/opt/node` + spotify-mcp-server, danach wieder `USER hermes` |
-| [`mcp-servers.yaml`](mcp-servers.yaml) | MCP-Registry (geheimnisfrei): Struktur der MCP-Server, die `hestia/ci/apply-hermes.sh` (Schritt 4c) additiv in die Live-`config.yaml` merged und `gen-profiles.py` für die Profile auflöst |
+| [`mcp-servers.yaml`](mcp-servers.yaml) | MCP-Registry (geheimnisfrei): Struktur der MCP-Server, die `hestia/ci/apply-hermes.sh` (Schritt 4c) additiv in die Live-`config.yaml` merged und `gen-profiles.py` für die Profile auflöst; die optionale Prune-Liste `remove:` nennt Server, die der Merge zusätzlich **explizit** aus der Live-Config löscht (live-only-Server wie `bons`/`spotify`/`google-calendar` bleiben unangetastet) |
 | [`profiles.yaml`](profiles.yaml) | Ableitungsregeln Workspace → Profil (exclude, Modelle, mcp_map, overrides) |
 | [`scripts/gen-profiles.py`](scripts/gen-profiles.py) | Generator für `profiles/<name>/{config.yaml,AGENTS.md}` (reine stdlib); `--check` prüft auf Drift |
 | [`docker-compose.yml`](docker-compose.yml) | Service `hermes`, Netz `coder-infra` (extern), Ports **9119** (Dashboard) und **8642** (API-Server, u. a. Open WebUI), Neustart `unless-stopped` |
@@ -48,8 +48,31 @@ SOUL.md-Ersatz — die Persona bleibt manuell). Die Regeln der Ableitung
   nie als verwaist. Nach dem Bearbeiten einfach `--check` laufen lassen;
   bis auf `kleve` gehört alles unter `hermes/profiles/` in die Hand des
   Generators (nicht von Hand editieren — `--check` schlägt sonst an).
-- Regressionstests: `python3 hestia/ci/test_gen_profiles.py`; beide Schritte
+- **Regressionstests:** `python3 hestia/ci/test_gen_profiles.py`; beide Schritte
   laufen zusätzlich im Workflow `validate-hestia-config`.
+
+### Profil-`.env`s (Live, im Volume)
+
+Die generierten Profile lesen ihre MCP-Keys **nur** aus ihrer eigenen `.env`
+im Volume (`/etc/docker/hermes/data/profiles/<name>/.env`) — die Haupt-`.env`
+wird **nicht** geerbt. Diese `.env`s liegen im Volume, sind **nicht
+versioniert** und werden vom Deploy nicht angefasst. Damit später ergänzte
+Keys (z. B. `SUPER_PRODUCTIVITY_TOKEN`, `OPENGYM_TOKEN`) nicht in jedem
+Profil fehlen, gleicht [`hestia/ci/apply-hermes.sh`](../hestia/ci/apply-hermes.sh)
+(Schritt 6a) sie bei jedem Apply **additiv** mit der Haupt-`.env` ab:
+
+- Keys der Haupt-`.env`: fehlen → werden angehängt, existieren → Wert
+  aktualisiert. Profil-eigene Keys, Kommentare und Reihenfolge bleiben —
+  **nichts wird gelöscht**.
+- Idempotent: eine unveränderte Profil-`.env` wird nicht zurückgeschrieben;
+  Besitzer/Rechte bleiben `10000:10000`, `0600`.
+- **`kleve` wird niemals angefasst** (handgepflegtes Profil mit eigener
+  Key-Welt) — weder gelesen noch geschrieben.
+- Fail-safe: Ist die Haupt-`.env` unlesbar/leer, warnt der Schritt und der
+  Apply läuft ohne Sync weiter. Eine geänderte Profil-`.env` zählt über
+  `hermes_state_hash` und löst den gewohnten Hermes-Neustart aus, damit neue
+  Keys wirksam werden.
+- Regressionstests: Abschnitt `[16]` in `python3 hestia/ci/test_hermes.py`.
 
 ## Erreichbarkeits-Regel für MCP-HTTP-Server
 

@@ -28,6 +28,12 @@
 #     OpenCode-Config bleiben unangetastet
 # 6) dasselbe für jedes weitere SOT-Profil ("profiles") — der Multiplexer
 #    bedient mehrere Profile mit je eigenen Dateien unter /opt/data/profiles/
+# 6a) Profil-.envs ADDITIV mit der Haupt-.env abgleichen (/opt/data/.env →
+#     /opt/data/profiles/<name>/.env): neue/geänderte Keys der Haupt-.env
+#     wandern in jede generierte Profil-.env, profil-eigene Keys bleiben
+#     unangetastet. kleve wird NIEMALS angefasst (handgepflegt). Idempotent
+#     und fail-safe: fehlt die Haupt-.env, warnt der Schritt und der Apply
+#     läuft ohne Sync weiter — der Dienst startet unabhängig davon.
 # 7) hermes config check, optionaler Neustart + Health-Wait, Zusammenfassung
 #
 # Sicherheit: die API-Keys stehen nie im Log, nie in einer Kommandozeile und nie
@@ -799,26 +805,33 @@ else
   echo "→ Keine erweiterten Sektionen (agent/providers/platform_toolsets/platforms/skills/auxiliary) in der SOT — config.yaml hier unverändert"
 fi
 
-# --- 4c) MCP-Server-Registry additiv mergen ----------------------------------
+# --- 4c) MCP-Server-Registry additiv mergen (+ expliziter Prune) --------------
 # hermes/mcp-servers.yaml (im Checkout, keine Secrets) wird ADDITIV in die
 # mcp_servers-Sektion von /opt/data/config.yaml gemerged:
 #   - neue Server kommen dazu,
 #   - gleichnamige werden komplett ersetzt,
-#   - bestehende Server bleiben unangetastet — es wird NICHTS entfernt.
+#   - bestehende Server bleiben unangetastet — außer denen, die AUSDRÜCKLICH
+#     in der Prune-Liste `remove:` der Registry stehen; genau diese werden
+#     gelöscht. Damit verschwindet ein aus der Registry entfernter Server
+#     auch aus der Live-Config (statt für immer liegen zu bleiben und beim
+#     Boot Zeit zu kosten, vgl. homeassistant-kleve/192.168.178.52).
+# Live-only-Server, die nie in der Registry standen (bons, spotify,
+# google-calendar), stehen weder in `servers` noch in `remove` und bleiben
+# garantiert unangetastet.
 # Damit ist der alte Grundsatz "mcp_servers bleibt unangetastet" präzisiert:
 # die sechs Deep-Merge-Sektionen (Schritt 4b) fassen mcp_servers weiterhin
 # NICHT an; dieser Registry-Merge ist der einzige Codepfad, der mcp_servers
-# schreibt — und auch dort nur additiv. Secrets stehen nie in der Registry
-# (${env:NAME}-Referenzen bzw. /opt/data/<name>/run.sh-Wrapper, Secrets aus
-# OpenBao); die .env bleibt vollständig unangetastet. Bei YAML-Fehler wird
-# das Backup wiederhergestellt und der Lauf abgebrochen.
+# schreibt — und auch dort nur additiv plus expliziter Prune. Secrets stehen
+# nie in der Registry (${env:NAME}-Referenzen bzw. /opt/data/<name>/run.sh-
+# Wrapper, Secrets aus OpenBao); die .env bleibt vollständig unangetastet.
+# Bei YAML-Fehler wird das Backup wiederhergestellt und der Lauf abgebrochen.
 merge_mcp_registry() {
   local registry="hermes/mcp-servers.yaml"
   if [[ ! -r "$registry" ]]; then
     echo "✗ MCP-Registry fehlt im Checkout: $registry" >&2
     return 1
   fi
-  echo "→ MCP-Registry additiv mergen: $registry → $CONFIG_IN_CONTAINER (mcp_servers)"
+  echo "→ MCP-Registry mergen (additiv + expliziter Prune): $registry → $CONFIG_IN_CONTAINER (mcp_servers)"
   "${SSH[@]}" "docker exec '$HERMES_CONTAINER' sh -lc 'cp -a $CONFIG_IN_CONTAINER $CONFIG_IN_CONTAINER.bak-mcp-\$(date +%s)'"
   # Merge-Skript + Registry in den Container legen, Merge mit ruamel dort
   # ausführen (derselbe Interpreter wie bei Schritt 4b), Ergebnis auf /tmp
@@ -845,18 +858,23 @@ merge_mcp_registry() {
   fi
   "${SSH[@]}" "docker exec -u 0 '$HERMES_CONTAINER' sh -lc 'cp /tmp/hermes-config-mcp.yaml $CONFIG_IN_CONTAINER && chown hermes:hermes $CONFIG_IN_CONTAINER && chmod 600 $CONFIG_IN_CONTAINER'"
   "${SSH[@]}" "docker exec '$HERMES_CONTAINER' rm -f /tmp/hermes-mcp-merge.py /tmp/hermes-mcp-servers.yaml /tmp/hermes-config-mcp.yaml" >/dev/null 2>&1 || true
-  echo "✓ MCP-Registry gemerged (additiv — bestehende Server unangetastet, .env unberührt)"
+  echo "✓ MCP-Registry gemerged (additiv + expliziter Prune — nur 'remove:' wird gelöscht, .env unberührt)"
 }
 
 cat >"$WORK/mcp-merge.py" <<'PY'
-"""Additiver Merge der MCP-Registry in eine Hermes-config.yaml.
+"""Additiver Merge der MCP-Registry in eine Hermes-config.yaml (+ expliziter Prune).
 
 Aufruf: mcp-merge.py <registry.yaml> <config.yaml>   (Ausgabe: gemergtes YAML)
 
 Bestehende mcp_servers-Einträge bleiben stehen, Registry-Einträge ergänzen
-bzw. überschreiben gleichnamige. Es wird bewusst NICHTS entfernt — das
-Skript kennt kein Entfernen, auch nicht für Einträge, die nur in der
-config.yaml existieren. Kommentare/Reihenfolge bleiben wo möglich erhalten
+bzw. überschreiben gleichnamige. Entfernt wird AUSSCHLIESSLICH, was
+explizit in der Prune-Liste `remove:` der Registry steht — ein Server, der
+nur aus `servers` gelöscht wurde, bleibt sonst für immer in der Live-Config
+liegen (vgl. homeassistant-kleve). Ein Name, der sowohl in `servers` als
+auch in `remove` steht, ist ein Fehler (Abbruch, kein stilles Raten).
+Live-only-Server, die nie in der Registry standen (bons, spotify,
+google-calendar), stehen in keiner der beiden Listen und bleiben garantiert
+unangetastet. Kommentare/Reihenfolge bleiben wo möglich erhalten
 (ruamel.yaml Round-Trip)."""
 import sys
 
@@ -868,30 +886,57 @@ yaml.width = 4096
 yaml.allow_unicode = True
 yaml.default_flow_style = False
 
+
+def merge_registry_into_config(registry, cfg):
+    """Reine Merge-Logik ohne YAML-I/O (so testbar wie merge() in Schritt 4b).
+
+    Additiv: Registry-Server ergänzen/überschreiben; Prune: nur die
+    explizit in registry["remove"] genannten Einträge werden gelöscht.
+    Rückgabe: (added, updated, removed). Wirft ValueError bei Registry-
+    Fehlern (kein 'servers', Name in 'servers' UND 'remove', remove keine
+    Liste von Namen).
+    """
+    servers = registry.get("servers")
+    if not isinstance(servers, dict) or not servers:
+        raise ValueError("Registry ohne 'servers'-Map")
+    for name, entry in servers.items():
+        if not isinstance(entry, dict):
+            raise ValueError(f"Registry-Eintrag '{name}' ist keine Map")
+    remove = registry.get("remove") or []
+    if isinstance(remove, str) or not isinstance(remove, list) \
+            or any(not isinstance(n, str) or not n for n in remove):
+        raise ValueError("Registry: 'remove' muss eine Liste von Namen sein")
+    overlap = sorted(set(servers) & set(remove))
+    if overlap:
+        raise ValueError(
+            f"Registry: Name gleichzeitig in 'servers' und 'remove': {', '.join(overlap)}")
+    mcp = cfg.get("mcp_servers")
+    if not isinstance(mcp, dict):
+        mcp = cfg["mcp_servers"] = {}
+    added = updated = removed = 0
+    for name, entry in servers.items():
+        if name in mcp:
+            updated += 1
+        else:
+            added += 1
+        mcp[name] = entry          # additiv: nur hinzu/überschreiben, nie löschen
+    for name in remove:            # Prune: nur explizit Genanntes, sonst nichts
+        if name in mcp:
+            del mcp[name]
+            removed += 1
+    return added, updated, removed
+
+
 registry_path, config_path = sys.argv[1], sys.argv[2]
 registry = yaml.load(open(registry_path, encoding="utf-8")) or {}
-servers = registry.get("servers")
-if not isinstance(servers, dict) or not servers:
-    sys.stderr.write("✗ Registry ohne 'servers'-Map\n")
-    sys.exit(1)
-for name, entry in servers.items():
-    if not isinstance(entry, dict):
-        sys.stderr.write(f"✗ Registry-Eintrag '{name}' ist keine Map\n")
-        sys.exit(1)
-
 cfg = yaml.load(open(config_path, encoding="utf-8")) or {}
-mcp = cfg.get("mcp_servers")
-if not isinstance(mcp, dict):
-    mcp = cfg["mcp_servers"] = {}
-added = updated = 0
-for name, entry in servers.items():
-    if name in mcp:
-        updated += 1
-    else:
-        added += 1
-    mcp[name] = entry          # additiv: nur hinzu/überschreiben, nie löschen
+try:
+    added, updated, removed = merge_registry_into_config(registry, cfg)
+except ValueError as exc:
+    sys.stderr.write(f"✗ {exc}\n")
+    sys.exit(1)
 yaml.dump(cfg, sys.stdout)
-sys.stderr.write(f"mcp-merge: {added} neu, {updated} ersetzt, 0 entfernt\n")
+sys.stderr.write(f"mcp-merge: {added} neu, {updated} ersetzt, {removed} entfernt (nur Prune-Liste)\n")
 PY
 
 merge_mcp_registry
@@ -1191,6 +1236,117 @@ fi
 
 printf '%s' "$VISION_PATCH" >"$WORK/aux-patch.json"
 
+# --- 6a) Profil-.envs mit der Haupt-.env abgleichen ---------------------------
+# Hermes liest die Keys eines Profils NUR aus dessen eigener .env
+# (/opt/data/profiles/<name>/.env) — die Haupt-.env (/opt/data/.env) wird
+# NICHT geerbt. Später ergänzte Keys (z. B. SUPER_PRODUCTIVITY_TOKEN,
+# OPENGYM_TOKEN) fehlten deshalb in den Profilen („… is not set; keeping the
+# literal placeholder"), bis sie von Hand nachgetragen wurden. Dieser Schritt
+# holt das nach — ADDITIV und idempotent:
+#   - Keys der Haupt-.env: fehlend → angehängt, vorhanden → Wert aktualisiert
+#   - Keys NUR in der Profil-.env (z. B. profil-eigene Zugänge): bleiben —
+#     es wird nichts gelöscht, Kommentare/Reihenfolge der Profil-.env bleiben
+#   - kleve wird NIEMALS angefasst (handgepflegtes Profil, eigene Key-Welt)
+#   - Besitzer/Rechte beim Write-back: 10000:10000, 0600 (wie die übrigen
+#     .envs im Volume)
+# Fail-safe: ist die Haupt-.env nicht lesbar/leer, warnt der Schritt EINMAL
+# und der Apply läuft ohne Sync weiter — der Dienst startet unabhängig davon.
+# Ein Sync-Treffer zählt über hermes_state_hash (alle .env unter /opt/data)
+# und löst damit den gewohnten Neustart aus, damit neue Keys wirksam werden.
+if "${SSH[@]}" "docker exec '$HERMES_CONTAINER' test -r $ENV_IN_CONTAINER" 2>/dev/null; then
+  "${SSH[@]}" "docker exec '$HERMES_CONTAINER' cat $ENV_IN_CONTAINER" >"$WORK/main.env" 2>/dev/null || true
+else
+  : >"$WORK/main.env"
+fi
+if [[ -s "$WORK/main.env" ]]; then
+  MAIN_ENV_READY=1
+else
+  MAIN_ENV_READY=0
+  echo "⚠ Haupt-.env ($ENV_IN_CONTAINER) nicht lesbar/leer — Profil-.env-Sync übersprungen (Apply läuft weiter)"
+fi
+cat >"$WORK/sync-env.py" <<'PY'
+"""Merged die Haupt-.env ADDITIV in eine Profil-.env (Datei-zu-Datei).
+
+Aufruf: sync-env.py <haupt-.env> <profil-.env> <ausgabe-.env> [label]
+
+Regeln:
+  - KEY=VALUE-Zeilen der Haupt-.env dominieren: existiert der Key in der
+    Profil-.env, wird jede gleichnamige Zeile 1:1 durch die Haupt-.env-Zeile
+    ersetzt; fehlt er, wird er am Ende angehängt.
+  - Keys NUR in der Profil-.env bleiben unangetastet — es wird nichts
+    gelöscht; Kommentare, Leerzeilen und die Reihenfolge der Profil-.env
+    bleiben erhalten.
+  - `export KEY=…` wird in beiden Dateien erkannt und in dieser Form
+    beibehalten (die Haupt-.env-Zeile wird wörtlich übernommen).
+  - Idempotent: zweimal laufen lassen → byte-identisches Ergebnis.
+
+Ausgabe nur Zahlen auf stderr, NIE Werte:
+  added=N updated=N kept=N
+Exit-Codes: 0 ok · 2 Haupt-.env fehlt/unlesbar · 3 Profil-.env unlesbar
+"""
+import re
+import sys
+
+_ENV_LINE = re.compile(r"^(\s*(?:export\s+)?)([A-Za-z_][A-Za-z0-9_]*)\s*=")
+
+
+def env_keys(text):
+    """Key → erste KEY=VALUE-Zeile (wörtlich, inkl. export/Quoting)."""
+    keys = {}
+    for line in text.splitlines():
+        m = _ENV_LINE.match(line)
+        if m and m.group(2) not in keys:
+            keys[m.group(2)] = line
+    return keys
+
+
+def main():
+    if len(sys.argv) < 4:
+        sys.stderr.write("usage: sync-env.py <haupt.env> <profil.env> <ausgabe.env> [label]\n")
+        return 2
+    label = sys.argv[4] if len(sys.argv) > 4 else "profil"
+    try:
+        main_text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+    except OSError as exc:
+        sys.stderr.write(f"⚠ [{label}] Haupt-.env nicht lesbar: {exc}\n")
+        return 2
+    try:
+        prof_text = open(sys.argv[2], encoding="utf-8", errors="replace").read()
+    except OSError as exc:
+        sys.stderr.write(f"⚠ [{label}] Profil-.env nicht lesbar: {exc}\n")
+        return 3
+    main_keys = env_keys(main_text)
+    prof_keys = env_keys(prof_text)
+
+    out, updated = [], set()
+    for line in prof_text.splitlines():
+        m = _ENV_LINE.match(line)
+        if m and m.group(2) in main_keys:
+            if main_keys[m.group(2)] != line and m.group(2) not in updated:
+                updated.add(m.group(2))
+            out.append(main_keys[m.group(2)])
+        else:
+            out.append(line)
+    trailing_nl = prof_text.endswith("\n")
+    added = 0
+    for key, line in main_keys.items():
+        if key not in prof_keys:
+            out.append(line)
+            added += 1
+    text = "\n".join(out)
+    if out and (trailing_nl or added):
+        text += "\n"
+    with open(sys.argv[3], "w", encoding="utf-8") as fh:
+        fh.write(text)
+    kept = len([k for k in prof_keys if k not in main_keys])
+    sys.stderr.write(
+        f"  → [{label}] .env-Sync: added={added} updated={len(updated)} kept={kept}\n")
+    return 0
+
+
+sys.exit(main())
+PY
+
 # Profilnamen kommen ohne Leerzeichen vor — die Zeilenliste kann direkt
 # word-gesplittet werden.
 for P_NAME in $KNOWN; do
@@ -1206,6 +1362,21 @@ for P_NAME in $KNOWN; do
   TRIM_PROFILE_TARGETS+="$P_CONFIG
 $P_ENV
 "
+
+  # .env-Sync (6a) — kleve wird NIEMALS angefasst (handgepflegtes Profil,
+  # weder lesen noch schreiben). Unveränderte .env wird nicht zurückgeschrieben.
+  if [[ "$P_NAME" == "kleve" ]]; then
+    echo "  → [$P_NAME] .env-Sync übersprungen (handgepflegt — kleve wird nie angefasst)"
+  elif [[ "$MAIN_ENV_READY" == "1" ]]; then
+    "${SSH[@]}" "docker exec '$HERMES_CONTAINER' cat $P_ENV" >"$WORK/penv.$P_NAME.old" 2>/dev/null || true
+    if python3 "$WORK/sync-env.py" "$WORK/main.env" "$WORK/penv.$P_NAME.old" \
+        "$WORK/penv.$P_NAME.new" "$P_NAME" \
+        && ! cmp -s "$WORK/penv.$P_NAME.old" "$WORK/penv.$P_NAME.new"; then
+      # In-place überschreiben (ein mv auf /opt/data scheitert im Volume).
+      "${SSH[@]}" "docker exec -i '$HERMES_CONTAINER' sh -lc 'cat > $P_ENV && chown 10000:10000 $P_ENV && chmod 600 $P_ENV'" <"$WORK/penv.$P_NAME.new"
+      echo "  → [$P_NAME] Profil-.env mit Haupt-.env abgeglichen (geschrieben)"
+    fi
+  fi
 
   # auxiliary (Vision) — in jedes Profil, unabhängig von der SOT.
   if [[ "$VISION_PATCH" != "{}" ]]; then

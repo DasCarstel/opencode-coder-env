@@ -19,7 +19,10 @@
 #   - hestia/ci/apply-hermes.sh (Schritt 4c, merge_mcp_registry): merge ADDITIV
 #     in die mcp_servers-Sektion der Live-/opt/data/config.yaml — neue Server
 #     kommen dazu, gleichnamige werden komplett ersetzt, bestehende Server
-#     bleiben unangetastet, es wird NICHTS entfernt. Bestands-Einträge hier
+#     bleiben unangetastet. Entfernt wird AUSSCHLIESSLICH, was explizit in der
+#     Prune-Liste `remove:` unten steht (ein Server, der nur aus `servers`
+#     gelöscht wird, bleibt in der Live-Config liegen — dafür ist `remove:` da).
+#     Bestands-Einträge hier
 #     müssen deshalb semantisch 1:1 zur Live-config.yaml passen (gleicher
 #     command, gleiche args, gleiche Env-KEYS); nur Secret-WERTE sind durch
 #     ${env:NAME}-Referenzen ersetzt.
@@ -116,7 +119,7 @@ servers:
   authentik:
     type: stdio
     # Wrapper /opt/data/authentik/run.sh führt aus:
-    #   /root/.local/bin/uvx --extra-index-url
+    #   /usr/local/bin/uvx --extra-index-url
     #     https://nikitatsym.github.io/authentik-mcp/simple authentik-mcp
     # AUTHENTIK_URL + AUTHENTIK_TOKEN liegen im danebenliegenden .env (aus
     # OpenBao), nie in dieser Registry.
@@ -128,3 +131,14 @@ servers:
     # UNIFI_HOST, UNIFI_USERNAME, UNIFI_PASSWORD_FILE und UNIFI_VERIFY_SSL
     # liegen im danebenliegenden .env (aus OpenBao), nie in dieser Registry.
     command: /opt/data/unifi/run.sh
+
+# Prune-Liste (Schritt 4c, mcp-merge.py): Namen, die AUSDRÜCKLICH aus der
+# Live-mcp_servers-Sektion entfernt werden dürfen. Nur explizit Genanntes
+# wird gelöscht — live-only-Server (bons, spotify, google-calendar) stehen
+# nie hier und bleiben garantiert unangetastet. Regeln:
+#   - Ein Name darf nie gleichzeitig in `servers` und `remove` stehen
+#     (der Merge bricht sonst mit Fehler ab, statt still zu raten).
+#   - Ein Name, der nur aus `servers` gelöscht wird, bleibt in der Live-Config
+#     bestehen (Merge ist additiv) — deshalb hier zusätzlich eintragen,
+#     z. B. homeassistant-kleve (unerreichbar, Crash-Loop bei Boot).
+remove: []

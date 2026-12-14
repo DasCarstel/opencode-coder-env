@@ -565,6 +565,20 @@ Profil bleibt unangetastet: ein handgesetzter Wert überlebt einen Apply, ist
 aber **nicht versioniert**. Die Profil-Dateien liegen im Volume und werden bei
 Volume-Verlust nicht wieder hergestellt.
 
+Seit 2026-12-14 gleicht die Apply-Kette zusätzlich jede Profil-`.env` **additiv**
+mit der Haupt-`.env` ab (Schritt 6a, eingebettetes `sync-env.py`): Keys der
+Haupt-`.env` werden ergänzt bzw. aktualisiert, profil-eigene Keys und
+Kommentare bleiben unangetastet (nichts wird gelöscht), unveränderte Dateien
+werden nicht zurückgeschrieben (`10000:10000`, `0600`). Das handgepflegte
+Profil **`kleve`** wird dabei niemals angefasst. Ist die Haupt-`.env` unlesbar,
+warnt der Schritt und der Apply läuft ohne Sync weiter; eine tatsächlich
+geänderte Profil-`.env` zählt über `hermes_state_hash` und löst den gewohnten
+Neustart aus. Hintergrund: Hermes liest die Keys eines Profils nur aus dessen
+eigener `.env` — später ergänzte Haupt-Keys (z. B. `SUPER_PRODUCTIVITY_TOKEN`,
+`OPENGYM_TOKEN`) fehlten bis dahin in jedem Profil („… is not set; keeping the
+literal placeholder"), bis sie von Hand nachgetragen wurden. Regressionstests:
+Abschnitt `[16]` in `hestia/ci/test_hermes.py`.
+
 ## Vorfall 2026-11-10: Open WebUI bekam keine Antwort
 
 **Symptom:** Open WebUI (Profil `kleve`) zeigte eine Zusage, danach kam nie eine

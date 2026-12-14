@@ -169,12 +169,13 @@ def main():
     # grundsätzlich nicht erreichbar (nur Tailscale cleve-Workspace) und hing
     # die Discovery 60 s bis zum Default-Connect-Timeout → aus dem Profil
     # UND der Registry (mcp-servers.yaml) entfernt.
+    # Der Prune-Step (apply-hermes.sh 4c) darf den Namen zusätzlich in der
+    # `remove:`-Prune-Liste (bzw. Kommentaren) nennen — entscheidend ist, dass
+    # er KEIN Registry-Server mehr ist und im cleve-Profil nicht auftaucht.
     check("cleve ohne homeassistant-kleve (Boot-Race-Fix, nie erreichbar)",
           "homeassistant-kleve" not in cl.get("mcp_servers", {})
           and "mcp-homeassistant-kleve" not in cl["platform_toolsets"]["api_server"]
-          and "homeassistant-kleve" not in
-          open(os.path.join(REPO_ROOT, "hermes", "mcp-servers.yaml"),
-               encoding="utf-8").read())
+          and "homeassistant-kleve" not in gp.load_registry(REPO_ROOT))
 
     # ── 4: keine Secrets ────────────────────────────────────────────────────
     import re
