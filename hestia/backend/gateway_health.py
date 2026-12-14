@@ -159,15 +159,16 @@ def usage() -> dict | None:
         except (TypeError, ValueError):
             return 0.0
 
-    last = rows.get("last") or []
+    last_rows = rows.get("last") or []
     last_row = None
-    if last:
-        started = last[4]
+    if last_rows:
+        row = last_rows[0]
+        started = row[4]
         last_row = {
-            "model": last[0],
-            "status": (last[1] or "").strip() or None,
-            "spend": round(_num(last[2]), 6),
-            "tokens": int(_num(last[3])),
+            "model": row[0],
+            "status": (row[1] or "").strip() or None,
+            "spend": round(_num(row[2]), 6),
+            "tokens": int(_num(row[3])),
             "at": started.isoformat(timespec="seconds")
                   if isinstance(started, datetime.datetime) else str(started or ""),
         }
