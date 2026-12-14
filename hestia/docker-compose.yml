@@ -59,6 +59,13 @@ services:
       # + Workflow, der die SOT .opencode/hestia-hermes.jsonc anwendet.
       HERMES_HEALTH_URL: ${HERMES_HEALTH_URL:-http://hermes:9119/api/health}
       HESTIA_HERMES_WORKFLOW: ${HESTIA_HERMES_WORKFLOW:-apply-hermes.yml}
+      # KI-Gateway (LiteLLM auf dem Docker-Host): Health-/Models-Base-URL,
+      # Virtual-Key "hestia-probe" für /v1/models und Read-only-DSN der
+      # LiteLLM-Postgres (externer Port 5433 — 5432 ist durch yazio-postgres
+      # belegt). Werte liegen NUR in der .env auf dem Coder-Host, nie im Repo.
+      GATEWAY_BASE: ${GATEWAY_BASE:-http://10.0.10.10:4000}
+      GATEWAY_API_KEY: ${GATEWAY_API_KEY:-}
+      GATEWAY_DB_DSN: ${GATEWAY_DB_DSN:-}
       # Hermes Voice Phase 2 — Speed-Scan: Pfade, Intervalle und Filter.
       # state.db kommt NUR aus dem Read-only-Snapshot des Seitenwagens.
       HERMES_STATE_DB: ${HERMES_STATE_DB:-/hermes-data/state.db}

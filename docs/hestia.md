@@ -21,6 +21,24 @@ Heute macht Hestia sechs Dinge:
 5. **Wardrobe versorgen** — das AI-Wardrobe (Tagging + Outfit-Text) läuft über dasselbe Go-Abo und zieht bei jedem Kontowechsel das neue Key automatisch nach
 6. **Wardrobe-Panel** — Bild-Modell + Verbrauch/Budget der Outfit-Bilder verwalten (siehe „Wardrobe-Panel" unten), Benchmark-Quelle „Artificial Analysis" migrated auf den Free-Endpoint von Nov 2026
 
+## KI-Gateway-Tab (LiteLLM-Gateway)
+
+*(2026-12-14, ergänzt)* Der Tab „KI-Gateway" beobachtet das LiteLLM-Gateway auf dem
+Docker-Host (`http://10.0.10.10:4000`, `/opt/docker-compose/ai-gateway/`): drei Karten
+im Panel — **Status** (Ampel + Latenz aus `/health/liveliness` + `/health/readiness`,
+beide key-frei), **Modell-Aliase** (`GET /v1/models` mit dem Virtual-Key
+`hestia-probe`) und **Nutzung & Kosten 24 h** (Read-only-Queries auf
+`LiteLLM_SpendLogs` in der LiteLLM-Postgres). Kein Alerting — reine Ansicht.
+
+| Aspect | Wert |
+|---|---|
+| Backend | `hestia/backend/gateway_health.py` — Endpunkt `GET /api/gateway/health` (auth-geschützt, 30-s-Servercache, wirft nie; `models`/`usage` degradieren auf `null` bzw. `ok:false` + `reason`) |
+| Unauth-Ampel | `/api/health` liefert zusätzlich `gatewayReachable` (Boolean aus einem 2-s-Liveliness-Ping bzw. dem Cache) |
+| Virtual-Key | `hestia-probe` (steht auf dem Docker-Host in `/root/.config/litellm-virtual-keys.json`); Wert liegt NUR in der Hestia-`.env` auf dem Coder-Host — nie im Repo |
+| DB-Zugriff | Rolle `hestia_ro` (read-only) der LiteLLM-Postgres; externer Port **5433** (5432 ist durch yazio-postgres belegt!). Tabelle `"LiteLLM_SpendLogs"` — Prisma erzeugt quoted Case-Sensitive-Ids, Spalten wie `"startTime"` müssen gequoted werden; `status` enthält Werte wie `success`/`failure` (leading Whitespace möglich → `trim()` im SQL) |
+| Envs (in `hestia/docker-compose.yml` durchgereicht) | `GATEWAY_BASE` (Default `http://10.0.10.10:4000`), `GATEWAY_API_KEY` (Virtual-Key, fehlt er → `models: null`), `GATEWAY_DB_DSN` (z. B. `postgres://hestia_ro:<pw>@10.0.10.10:5433/litellm`; fehlt er → `usage: null`) |
+| Deploy-Envs | Werte kommen per `.env` (`env_file`-Muster des Coder-Host-Ordners `/opt/docker-compose/hestia/.env`, 0600) — Key aus `/root/.config/litellm-virtual-keys.json` (Docker-Host), Passwort aus `LITELLM_RO_PASSWORD` in `/opt/docker-compose/ai-gateway/.env` (Docker-Host) |
+
 ## Wardrobe (AI-Wardrobe-Integration über das Go-Abo)
 
 *(2026-11-09, ergänzt)* Das AI-Wardrobe auf dem Docker-Host (10.0.10.10,
@@ -159,7 +177,7 @@ Autorisierung; ein GET auf einen POST-only-Endpunkt liefert 405 mit Klartext-Hin
 
 | Pfad | Antwort |
 |------|---------|
-| `/api/health` | `status` (`ok`/`degraded`), Erreichbarkeit von OpenCode-Server und GitHub, Repo, Overrides-Pfad. **Bewusst unauthentifiziert** — monitoring-freundlich, keine sensiblen Inhalte |
+| `/api/health` | `status` (`ok`/`degraded`), Erreichbarkeit von OpenCode-Server und GitHub, Repo, Overrides-Pfad, `gatewayReachable` (Boolean-Ampel des LiteLLM-KI-Gateways). **Bewusst unauthentifiziert** — monitoring-freundlich, keine sensiblen Inhalte |
 | `/api/catalog` | Live-Modellkatalog + erlaubte Provider + aktiver Preset-Provider; zusätzlich `benchmarks` je Modell und `benchmarksStatus` |
 | `/api/benchmarks/status` | Benchmark-Cache: Quelle, Datenstand/Alter, Anzahl, fehlende Modelle |
 | `/api/config` | aktiver Preset, Tiers, effektive Primary-Agents, Fallbacks, verfügbare Modes, Git-SHA und HTML-URL der Overrides |
@@ -168,6 +186,7 @@ Autorisierung; ein GET auf einen POST-only-Endpunkt liefert 405 mit Klartext-Hin
 | `/api/suggest/status` | KI-Vorschlag-Zustand (läuft gerade? welches Modell, welcher Versuch, Laufzeit) + `auto` (Automatik-Einstellungen, Fingerprint, nächste Prüfung) + `proposal` (letzter automatischer Vorschlag) |
 | `/api/accounts`, `/api/accounts/status` | Kontostand, Restbudget je Fenster, `isActive`, `expiring`, Modus |
 | `/api/hermes`, `/api/hermes/status` | aktuell an Hermes verteiltes Modell, Fallback-Kette, Pool |
+| `/api/gateway/health` | KI-Gateway (LiteLLM): `gateway` (Ampel `up`, Latenz ms, Liveliness/Readiness-Checks, Zeitstempel), `models` (Modell-Aliase via Virtual-Key, `null` ohne `GATEWAY_API_KEY`) und `usage` (Requests/Tokens/Kosten/Fehler der letzten 24 h + letzter Request + je Modell, aus `LiteLLM_SpendLogs`; `null` ohne `GATEWAY_DB_DSN`, `ok:false` mit `reason` bei DB-Fehler). Payload wird serverseitig 30 s gecacht |
 | `/api/dcp` | DCP-Kontext-Schwellenwerte (`enabled`, `maxContextLimit`, `minContextLimit`, `modelMax/MinLimits`) + Pfad der SOT |
 
 ### POST

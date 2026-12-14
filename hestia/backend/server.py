@@ -21,6 +21,7 @@ Endpoints (alle unter Basic Auth):
   POST /api/wardrobe/settings Wardrobe-Einstellungen anwenden (UPSERT panel_settings; text_model-Wechsel → workflow_dispatch)
   POST /api/accounts/check    Konten sofort neu abfragen (kein Wechsel)
   POST /api/accounts/switch   Konto-Wechsel anstoßen (id optional = Empfehlung)
+  GET  /api/gateway/health    KI-Gateway (LiteLLM): Health-Ampel + Modelle + Nutzung 24 h
   GET  /api/hermes            Hermes-Zustand (SOT + Health + Workflow)
   POST /api/hermes/apply      Hermes Primary/Fallback/Pool setzen (SOT-Commit + CI)
   GET  /api/hermes/speed      Hermes-Speed: Scan-Zustand + O19-Telemetrie + Empfehlung
@@ -55,6 +56,7 @@ import hjsonc  # noqa: E402
 import suggest as suggest_mod  # noqa: E402
 import failover as failover_mod  # noqa: E402
 import accounts as accounts_mod  # noqa: E402
+import gateway_health as gateway_mod  # noqa: E402
 import hermes as hermes_mod  # noqa: E402
 import hermes_speed as hermes_speed_mod  # noqa: E402
 import model_watch as model_watch_mod  # noqa: E402
@@ -454,6 +456,16 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:  # noqa: BLE001 — Status darf nie ausfallen
                 _log(f"benchmarks status error: {e}")
                 return self._json({"error": str(e)}, 500)
+        if path == "/api/gateway/health":
+            # KI-Gateway (LiteLLM) beobachten: Health-Ampel + Modell-Aliase +
+            # Nutzung/Kosten der letzten 24 h (LiteLLM-Postgres, read-only).
+            # Nie-ausfallen-Absicherung wie /api/hermes — payload() wirft
+            # ohnehin nie (models/usage degradieren auf null/ok=false).
+            try:
+                return self._json(gateway_mod.payload())
+            except Exception as e:  # noqa: BLE001
+                _log(f"gateway health error: {e}")
+                return self._json({"error": str(e)}, 502)
         if path in ("/api/hermes", "/api/hermes/status"):
             # Der Hermes-Status darf nie ausfallen: eine Ausnahme hier beendet die
             # Verbindung ohne Antwort, und das Panel zeigt dann nur noch "nicht
@@ -559,6 +571,9 @@ class Handler(BaseHTTPRequestHandler):
             "serverTime": time.strftime("%Y-%m-%d %H:%M:%S"),
             "openCodeReachable": ok_oc,
             "githubReachable": ok_gh,
+            # KI-Gateway (LiteLLM): nur die Boolean-Ampel (Monitoring-freundlich,
+            # Details gibt's auth-geschützt unter /api/gateway/health).
+            "gatewayReachable": bool(gateway_mod.quick_up()),
             "repo": github_api.GITHUB_REPO,
             "overridesPath": github_api.OVERRIDES_PATH,
         })

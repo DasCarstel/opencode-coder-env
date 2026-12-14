@@ -40,9 +40,9 @@ let accBusy = $state(false)
 let wardrobeCosts = $state(null)
 let wardrobeError = $state(null)
 
-// Tab-Schaltung OpenCode ↔ Hermes ↔ Wardrobe (Auswahl persistiert in localStorage, Default: opencode)
+// Tab-Schaltung OpenCode ↔ Hermes ↔ Wardrobe ↔ KI-Gateway (Auswahl persistiert in localStorage, Default: opencode)
 const LS_TAB = 'hestia.tab'
-let tab = $state(['hermes', 'wardrobe'].includes(localStorage.getItem(LS_TAB))
+let tab = $state(['hermes', 'wardrobe', 'gateway'].includes(localStorage.getItem(LS_TAB))
   ? localStorage.getItem(LS_TAB) : 'opencode')
 function setTab(t) {
   tab = t
@@ -992,6 +992,34 @@ async function loadWardrobe() {
   }
 }
 
+// ── KI-Gateway (GET /api/gateway/health) ──────────────────────────────────
+// Health-Ampel des LiteLLM-Gateways + Modell-Aliase + Nutzung/Kosten 24 h
+// (LiteLLM-Postgres). Payload wird serverseitig 30 s gecacht — das Panel
+// pollt trotzdem minutengleich wie alle anderen Tabs.
+let gateway = $state(null)
+let gatewayError = $state(null)
+
+async function loadGateway() {
+  try {
+    gateway = await api('/api/gateway/health')
+    gatewayError = null
+  } catch (e) {
+    gatewayError = e.message || String(e)
+  }
+}
+
+// Beim Tab-Öffnen frisch laden (Minuten-Polling läuft ohnehin).
+$effect(() => {
+  if (tab === 'gateway') loadGateway()
+})
+
+// Kosten in USD (4 Nachkommastellen) — "—" bei fehlendem Wert.
+function gwMoney(v) {
+  const n = Number(v)
+  if (v == null || !Number.isFinite(n)) return '—'
+  return '$' + n.toFixed(4)
+}
+
 // ── Wardrobe Panel (GET /api/wardrobe/panel, POST /api/wardrobe/settings) ──
 let wardrobePanel = $state(null)
 let wardrobePanelError = $state(null)
@@ -1496,6 +1524,7 @@ setInterval(loadHermes, 60000)
 setInterval(loadSpeed, 60000)
 setInterval(loadModelHealth, 60000)
 setInterval(loadSuggestStatus, 60000)
+setInterval(loadGateway, 60000)
 </script>
 
 <header>
@@ -1570,6 +1599,8 @@ setInterval(loadSuggestStatus, 60000)
     aria-selected={tab === 'hermes'} onclick={() => setTab('hermes')}>Hermes</button>
   <button class="tab tabWardrobe" class:tabOpen={tab === 'wardrobe'} role="tab"
     aria-selected={tab === 'wardrobe'} onclick={() => setTab('wardrobe')}>Wardrobe</button>
+  <button class="tab tabGateway" class:tabOpen={tab === 'gateway'} role="tab"
+    aria-selected={tab === 'gateway'} onclick={() => setTab('gateway')}>KI-Gateway</button>
 </div>
 
 <!-- gemeinsame Vorschlags-Darstellung (manueller Lauf + gespeicherter Automatik-Vorschlag) -->
@@ -3113,6 +3144,124 @@ setInterval(loadSuggestStatus, 60000)
 </div>
 {/if}
 
+{#if tab === 'gateway'}
+<div class="tabWrap gateway">
+  {#if gatewayError}
+    <p class="muted" style="color:var(--err)">⚠ {gatewayError}</p>
+  {/if}
+
+  <!-- Karte 1: Gateway-Status (Ampel) -->
+  <div class="card">
+    <div class="wpHeadRow">
+      <h2>KI-Gateway — Status</h2>
+      <button class="mini" onclick={loadGateway}>↻ Refresh</button>
+    </div>
+    {#if !gateway && !gatewayError}
+      <p class="muted">Lade Gateway-Status…</p>
+    {:else if gateway}
+      <div class="wpSummary">
+        <span class="badge {gateway.gateway?.up ? 'active' : 'err'}">
+          {gateway.gateway?.up ? '✓ Gateway erreichbar' : '✗ Gateway nicht erreichbar'}
+        </span>
+        <span>Latenz: <b>{gateway.gateway?.latency_ms == null ? '—' : gateway.gateway.latency_ms + ' ms'}</b></span>
+        <span class="muted">geprüft: {gateway.gateway?.checked_at || '—'}</span>
+      </div>
+      <dl class="gwChecks">
+        <dt>Liveliness</dt>
+        <dd>
+          {#if gateway.gateway?.liveliness_ok === null || gateway.gateway?.liveliness_ok === undefined}
+            <span class="badge">—</span>
+          {:else}
+            <span class="badge {gateway.gateway.liveliness_ok ? 'active' : 'err'}">{gateway.gateway.liveliness_ok ? 'ok' : 'fehler'}</span>
+          {/if}
+        </dd>
+        <dt>Readiness</dt>
+        <dd>
+          {#if gateway.gateway?.readiness_ok === null || gateway.gateway?.readiness_ok === undefined}
+            <span class="badge">—</span>
+          {:else}
+            <span class="badge {gateway.gateway.readiness_ok ? 'active' : 'err'}">{gateway.gateway.readiness_ok ? 'ok' : 'fehler'}</span>
+          {/if}
+        </dd>
+      </dl>
+      {#if gateway.gateway?.error}
+        <p class="muted" style="color:var(--err)">⚠ {gateway.gateway.error}</p>
+      {/if}
+      <p class="muted gwFootnote">Gateway: <span class="mono">{gateway.base}</span> · Health-Endpunkte sind key-frei; Modell-Aliase laufen über den Virtual-Key „hestia-probe“.</p>
+    {/if}
+  </div>
+
+  <!-- Karte 2: Modell-Aliase -->
+  <div class="card">
+    <h2>KI-Gateway — Modell-Aliase</h2>
+    {#if !gateway && !gatewayError}
+      <p class="muted">Lade Modell-Liste…</p>
+    {:else if gateway?.models == null}
+      <p class="muted">Nicht konfiguriert — Virtual-Key fehlt (GATEWAY_API_KEY in der .env auf dem Coder-Host).</p>
+    {:else if gateway?.models?.ok === false}
+      <p class="muted" style="color:var(--err)">⚠ {gateway.models.error || 'Abfrage fehlgeschlagen'}</p>
+    {:else}
+      <p class="muted" style="margin:0 0 8px">{gateway.models.count} Alias(e) im Gateway:</p>
+      <div class="gwModels">
+        {#each gateway.models.models as m (m)}
+          <span class="chip">{m}</span>
+        {/each}
+      </div>
+    {/if}
+  </div>
+
+  <!-- Karte 3: Nutzung & Kosten (LiteLLM-Postgres, letzte 24 h) -->
+  <div class="card">
+    <h2>KI-Gateway — Nutzung &amp; Kosten (24&nbsp;h)</h2>
+    {#if !gateway && !gatewayError}
+      <p class="muted">Lade Nutzungsdaten…</p>
+    {:else if gateway?.usage == null}
+      <p class="muted">Nicht konfiguriert — Read-only-DSN fehlt (GATEWAY_DB_DSN in der .env auf dem Coder-Host; LiteLLM-Postgres Port 5433).</p>
+    {:else if gateway?.usage?.ok === false}
+      <p class="muted" style="color:var(--err)">⚠ {gateway.usage.reason || 'Datenbank nicht erreichbar'} — Nutzung wird als „—“ angezeigt.</p>
+    {:else if gateway?.usage}
+      <div class="wpSummary">
+        <span>Requests 24 h: <b>{gateway.usage.requests_24h}</b></span>
+        <span>Tokens 24 h: <b>{gateway.usage.tokens_24h}</b></span>
+        <span>Kosten 24 h: <b>{gwMoney(gateway.usage.spend_24h)}</b></span>
+        <span class="muted">Fehler 24 h: {gateway.usage.errors_24h}</span>
+      </div>
+      {#if gateway.usage.last}
+        <p class="muted" style="margin:0 0 8px">
+          Letzter Request: <span class="mono">{gateway.usage.last.model}</span>
+          <span class="badge {gateway.usage.last.status === 'success' ? 'active' : 'err'}">{gateway.usage.last.status || '—'}</span>
+          · {gateway.usage.last.tokens} Tokens · {gwMoney(gateway.usage.last.spend)} · {gateway.usage.last.at}
+        </p>
+      {:else}
+        <p class="muted wpEmpty">Noch keine Requests in LiteLLM_SpendLogs verzeichnet.</p>
+      {/if}
+      {#if (gateway.usage.by_model || []).length}
+        <table>
+          <thead>
+            <tr>
+              <th>Modell</th>
+              <th class="num">Requests</th>
+              <th class="num">Tokens</th>
+              <th class="num">Kosten</th>
+            </tr>
+          </thead>
+          <tbody>
+            {#each gateway.usage.by_model as row (row.model)}
+              <tr>
+                <td class="mono">{row.model}</td>
+                <td class="num">{row.count}</td>
+                <td class="num">{row.tokens}</td>
+                <td class="num">{gwMoney(row.spend)}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      {/if}
+    {/if}
+  </div>
+</div>
+{/if}
+
 <style>
   header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; }
   .brand { display: flex; gap: 12px; align-items: center; }
@@ -3330,4 +3479,17 @@ setInterval(loadSuggestStatus, 60000)
     border: 1px dashed var(--warn); border-radius: 8px; background: var(--panel-2); color: var(--warn);
   }
   .wpEmpty { margin: 6px 0; }
+
+  /* ── KI-Gateway-Tab ── */
+  .tabWrap.gateway .card { border-left: 3px solid #7aa2f7; }
+  .tabWrap.gateway h2 { color: #a8c4ff; }
+  .tabBar .tab.tabGateway.tabOpen { border-color: #7aa2f7; color: #a8c4ff; }
+  .gwChecks {
+    display: grid; grid-template-columns: 110px 1fr; gap: 4px 12px;
+    margin: 8px 0; font-size: .85rem;
+  }
+  .gwChecks dt { color: var(--muted); font-weight: 600; }
+  .gwChecks dd { margin: 0; }
+  .gwModels { display: flex; gap: 6px; flex-wrap: wrap; }
+  .gwFootnote { margin: 10px 0 0; font-size: .78rem; }
 </style>
