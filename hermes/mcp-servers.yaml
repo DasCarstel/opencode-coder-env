@@ -42,6 +42,12 @@
 #   - google-calendar (kein Profil; Live-Eintrag bleibt unangetastet)
 
 servers:
+  obsidian-rag:
+    type: http
+    url: http://10.0.10.10:8391/mcp
+    headers:
+      Accept: application/json
+      Authorization: "Bearer ${env:OBSIDIAN_RAG_MCP_TOKEN}"
   super-productivity:
     type: http
     url: https://mcp-superproductivity.mueller-nas.de/mcp
