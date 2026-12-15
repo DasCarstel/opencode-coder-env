@@ -42,6 +42,8 @@ HERMES_TOOLSETS = {
     "mcp-google-calendar", "mcp-yazio", "mcp-picnic",
     # bons (Receipt-Wrangler) und opengym (Training) — Stand 2026-11-18
     "mcp-bons", "mcp-opengym",
+    # Music Assistant (MA-FastMCP-Server /mcp/v1) — Stand 2026-12-15
+    "mcp-music-assistant",
 }
 HERMES_ALIAS = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 

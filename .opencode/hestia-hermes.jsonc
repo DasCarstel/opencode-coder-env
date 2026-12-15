@@ -112,6 +112,7 @@
     "api_server": [
       "mcp-super-productivity",
       "mcp-homeassistant",
+      "mcp-music-assistant",
       "mcp-ocis-private",
       "mcp-ocis-muellerconnect",
       "mcp-notion",
