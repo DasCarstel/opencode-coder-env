@@ -253,12 +253,14 @@ def main():
     # ── 8: Mini-YAML ────────────────────────────────────────────────────────
     check("Mini-YAML: führendes '@' wird gequoted (YAML-Indikator)",
           gp._emit_scalar("@sylphx/anymd@8.5.1") == '"@sylphx/anymd@8.5.1"')
-    check("Mini-YAML: Registry-Datei parsebar mit erwarteten 15 Einträgen "
-          "(8 Wrapper-/Neu-Server inkl. music-assistant + 7 Bestands-Server; "
+    check("Mini-YAML: Registry-Datei parsebar mit erwarteten 16 Einträgen "
+          "(9 Wrapper-/Neu-Server inkl. music-assistant und obsidian-rag + "
+          "7 Bestands-Server; "
           "homeassistant-kleve 2026-12-14 entfernt — Boot-Race-Fix, vom "
           "Hermes-Host nie erreichbar)",
-          len(gp.load_registry(REPO_ROOT)) == 15
-          and "music-assistant" in gp.load_registry(REPO_ROOT))
+          len(gp.load_registry(REPO_ROOT)) == 16
+          and "music-assistant" in gp.load_registry(REPO_ROOT)
+          and "obsidian-rag" in gp.load_registry(REPO_ROOT))
     ha = gp.yaml_load(profiles["homeassistant"]["config.yaml"].split("\n\n", 1)[1])
     check("homeassistant-Profil: music-assistant als HTTP-MCP mit Token-Ref",
           "music-assistant" in ha.get("mcp_servers", {})
