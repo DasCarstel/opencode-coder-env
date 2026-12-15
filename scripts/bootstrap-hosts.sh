@@ -264,6 +264,30 @@ path \"secret/metadata/mcp/yazio\" { capabilities = [\"list\",\"read\"] }"
     ;;
 esac
 
+# Nachtrag: MCP-Gateway (Herdr-Space Craft auf dem Carsten-PC, filmcraft/
+# filmcraft-headless). Idempotent wie die Nachträge oben — die Grunddefinition
+# der Policy enthält diesen Pfad nicht. Bewusst nur mcp-server-general, nicht
+# mcp-server-uni.
+_cur_policy=$(curl -sS -H "X-Vault-Token: $OPENBAO_ROOT_TOKEN" \
+  "${OPENBAO_ADDR}/v1/sys/policies/acl/mcp-server-general" 2>/dev/null | \
+  python3 -c "import sys,json; print(json.load(sys.stdin).get('data',{}).get('policy',''))" 2>/dev/null || echo "")
+case "$_cur_policy" in
+  *mcp/mcp-gateway*) ;;
+  "")
+    echo "  ⚠ Policy mcp-server-general nicht lesbar – mcp-gateway-Nachtrag übersprungen"
+    ;;
+  *)
+    _new_policy="${_cur_policy}
+path \"secret/data/mcp/mcp-gateway\" { capabilities = [\"read\"] }
+path \"secret/metadata/mcp/mcp-gateway\" { capabilities = [\"list\",\"read\"] }"
+    python3 -c 'import json,sys; print(json.dumps({"policy": sys.stdin.read()}))' <<< "$_new_policy" | \
+      curl -sS -X PUT -H "X-Vault-Token: $OPENBAO_ROOT_TOKEN" \
+        -H "Content-Type: application/json" --data-binary @- \
+        "${OPENBAO_ADDR}/v1/sys/policies/acl/mcp-server-general" >/dev/null 2>&1
+    echo "  ✓ Policy mcp-server-general um mcp-gateway ergänzt"
+    ;;
+esac
+
 # Nachtrag: ssh-mcp-laptop (Carsten-Laptop, Tailscale). Idempotent wie die
 # Nachträge oben — die Grunddefinition der Policies enthält diesen Pfad nicht,
 # damit auch bereits bestehende Instanzen den neuen Pfad erhalten.

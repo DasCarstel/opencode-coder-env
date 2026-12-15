@@ -546,6 +546,9 @@ case "$PROFILE" in
     read_secret "secret/data/mcp/picnic" "username"     "PICNIC_USERNAME"
     read_secret "secret/data/mcp/picnic" "password"     "PICNIC_PASSWORD"
     read_secret "secret/data/mcp/picnic" "country_code" "PICNIC_COUNTRY_CODE"
+    # MCP-Gateway (Carsten-PC; Herdr-Space Craft: filmcraft/filmcraft-headless,
+    # Remote-HTTP, Bearer)
+    read_secret "secret/data/mcp/mcp-gateway" "token" "MCP_GATEWAY_TOKEN"
     # yazio-MCP (Herdr-Space Health; Fork-Build /opt/yazio-mcp, Token-Cache /root/.yazio)
     read_secret "secret/data/mcp/yazio" "username"      "YAZIO_USERNAME"
     read_secret "secret/data/mcp/yazio" "password"      "YAZIO_PASSWORD"
@@ -2025,6 +2028,12 @@ case "$PROFILE" in
       opencode service set env SP_MCP_TOKEN "$SP_MCP_TOKEN" >/dev/null 2>&1 || true
       echo "  ✓ Super-Productivity-MCP-Token im OpenCode-Service gesetzt"
     fi
+    # MCP-Gateway-Token (Herdr-Space Craft auf dem Carsten-PC) – wird nur im
+    # general-Profil geladen, daher feuert der Block dort ohnehin allein.
+    if [ -n "${MCP_GATEWAY_TOKEN:-}" ]; then
+      opencode service set env MCP_GATEWAY_TOKEN "$MCP_GATEWAY_TOKEN" >/dev/null 2>&1 || true
+      echo "  ✓ MCP-Gateway-Token im OpenCode-Service gesetzt"
+    fi
     opencode service unset env OCIS_MUELLERCONNECT_USER  >/dev/null 2>&1 || true
     opencode service unset env OCIS_MUELLERCONNECT_TOKEN >/dev/null 2>&1 || true
     ;;
@@ -2130,7 +2139,7 @@ if [ -x "$HERDR_BIN" ]; then
       # OpenCode mischt die Configs aller Elternverzeichnisse ein, sonst würde
       # der Space notion + super-productivity aus workspaces/general/opencode.json
       # erben. Der Space läuft trotzdem im general-Container.
-      WS_LIST=("General:.:opencode-general" "Health:health:opencode-health" "Tabletten:../tabletten:opencode-tabletten")
+      WS_LIST=("General:.:opencode-general" "Health:health:opencode-health" "Craft:craft:opencode-craft" "Tabletten:../tabletten:opencode-tabletten")
       ;;
     muellerconnect)
       WS_BASE="$REPO_DIR/workspaces/minijob"

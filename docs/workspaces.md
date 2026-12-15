@@ -98,6 +98,17 @@ Medikamenten-Katalog unter `/01-Gesundheit/Tabletten-Wiki/`; die Fachregeln
 im Skill `tabletten-wiki` (`skills/tabletten/`), der nur in diesem Space
 eingebunden ist.
 
+Ebenfalls im General-Profil: der Herdr-Space **„Craft"**
+(`workspaces/general/craft/`, Agent `opencode-craft`). Er bündelt die
+**Craft-Apps** über das generische **MCP-Gateway auf dem Carsten-PC**
+(`http://10.0.0.20:8770/<name>/mcp`): aktuell **FilmCraft** mit zwei
+session-lokalen Servern — `filmcraft` (Live-Bridge zur laufenden App; Start
+per Desktop-Shortcut „FilmCraft (Agent)" oder geplante Aufgabe „FilmCraft
+Live") und `filmcraft-headless` (immer nutzbar). Der Bearer-Token
+(`MCP_GATEWAY_TOKEN`) kommt aus OpenBao `secret/data/mcp/mcp-gateway` und ist
+Teil der `mcp-server-general`-Policy. Weitere Craft-Apps können später als
+zusätzliche Gateway-Endpoints ergänzt werden.
+
 ### 7. minijob (MuellerConnect)
 Der Workspace des externen Kunden-Spaces. Vollständig abgeschnitten: kein SSH-Zugang
 (anders als General, das den Carsten-PC erreicht), kein internes Netz. Zusätzlich zum privaten oCIS-Zugriff hat er den **MuellerConnect-
@@ -177,4 +188,5 @@ Workspace.
   (klickbare Optionen), **nie** als Freitext — festgelegt im Root-`AGENTS.md`.
 - Workspace-`AGENTS.md`: Server Management, Home Assistant, Svelte, Cleve, Grafana,
   General, minijob (die letzten beiden seit 2026-10-13) — plus der Herdr-Space
-  Health (`workspaces/general/health/AGENTS.md`).
+  Health (`workspaces/general/health/AGENTS.md`) und der Herdr-Space Craft
+  (`workspaces/general/craft/AGENTS.md`).
