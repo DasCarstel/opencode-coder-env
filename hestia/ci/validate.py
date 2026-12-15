@@ -44,6 +44,8 @@ HERMES_TOOLSETS = {
     "mcp-bons", "mcp-opengym",
     # Music Assistant (MA-FastMCP-Server /mcp/v1) — Stand 2026-12-15
     "mcp-music-assistant",
+    # obsidian-rag (Embedding-Suche ueber den Obsidian-Space) — Stand 2026-12-15
+    "mcp-obsidian-rag",
 }
 HERMES_ALIAS = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 

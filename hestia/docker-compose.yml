@@ -98,6 +98,11 @@ services:
       # ntfy-Kanal wie Hermes; ohne URL bleibt es beim Log-Eintrag.
       HESTIA_NTFY_URL: ${HESTIA_NTFY_URL:-https://ntfy.mueller-nas.de}
       HESTIA_NTFY_TOPIC: ${HESTIA_NTFY_TOPIC:-infra}
+      # Knowledge-Panel: obsidian-rag (RAG-Dienst im LAN, Docker-Host 8390).
+      # Admin-Token NUR in der .env auf dem Coder-Host; ohne Token bleibt das
+      # Panel benutzbar (/health), nur die Admin-Aktionen melden "token fehlt".
+      KNOWLEDGE_URL: ${KNOWLEDGE_URL:-http://10.0.10.10:8390}
+      KNOWLEDGE_ADMIN_TOKEN: ${KNOWLEDGE_ADMIN_TOKEN:-}
       # Optional: überschreibt alles (sonst aus OpenBao)
       # HESTIA_PASSWORD: ""
       # OC_SERVER_PASSWORD: ""

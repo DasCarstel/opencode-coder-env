@@ -188,6 +188,7 @@ Autorisierung; ein GET auf einen POST-only-Endpunkt liefert 405 mit Klartext-Hin
 | `/api/hermes`, `/api/hermes/status` | aktuell an Hermes verteiltes Modell, Fallback-Kette, Pool |
 | `/api/gateway/health` | KI-Gateway (LiteLLM): `gateway` (Ampel `up`, Latenz ms, Liveliness/Readiness-Checks, Zeitstempel), `models` (Modell-Aliase via Virtual-Key, `null` ohne `GATEWAY_API_KEY`) und `usage` (Requests/Tokens/Kosten/Fehler der letzten 24 h + letzter Request + je Modell, aus `LiteLLM_SpendLogs`; `null` ohne `GATEWAY_DB_DSN`, `ok:false` mit `reason` bei DB-Fehler). Payload wird serverseitig 30 s gecacht |
 | `/api/dcp` | DCP-Kontext-Schwellenwerte (`enabled`, `maxContextLimit`, `minContextLimit`, `modelMax/MinLimits`) + Pfad der SOT |
+| `/api/knowledge` | Knowledge-Panel (obsidian-rag): `health` (Service/TEI/Qdrant-Chips, Index-Stats `files`/`chunks`/`dim`/`chunker_version`, Ingest `last_ok_age_s`/`last_mode`/`last_error`/`running`), `status` (Admin-Status: `running_job`, Historie, `active_collection`/`previous_collection`), `reachable`/`configured`/`error`. `/health` ist key-frei; ohne `KNOWLEDGE_ADMIN_TOKEN` bleibt der Health-Teil sichtbar und der Admin-Status degradiert auf `null` + `status_error` „token fehlt" |
 
 ### POST
 
@@ -204,6 +205,31 @@ Autorisierung; ein GET auf einen POST-only-Endpunkt liefert 405 mit Klartext-Hin
 | `/api/hermes/apply` | Hermes-Konfiguration verteilen |
 | `/api/dcp/settings` | DCP-Schwellenwerte + Aktiv-Schalter speichern (SOT-Commit, Rollout) |
 | `/api/rollout` | Force-Rollout (Workflow-Dispatch, kein Commit); **409**, wenn bereits ein Rollout läuft |
+| `/api/knowledge/reindex` | Reindex bei obsidian-rag anstoßen (`scope` `incremental`\|`full`, Validierung → **400**); **409** „job läuft bereits", wenn ein Job läuft; **502**, wenn der Dienst nicht erreichbar ist |
+| `/api/knowledge/search` | RAG-Testsuche im Knowledge-Index (`query` nicht leer, `top_k` 1–10 → sonst **400**); Antwort mit `hits` (Pfad/Titel/Score/Snippet), `top_score`, `margin`, `escalate`, `took_ms` |
+| `/api/knowledge/rollback` | Auf die vorherige Qdrant-Collection zurückrollen; **409**, wenn es keine vorherige Collection gibt |
+
+## Knowledge-Panel (obsidian-rag)
+
+Das Tab **Knowledge** beobachtet und steuert den externen RAG-Dienst
+**obsidian-rag** (FastAPI im LAN, indiziert die Obsidian-Vault-Markdown-Dateien
+in Qdrant; Hestia selbst hält keinen Index). Hestia ist dabei reiner
+Thin-Client: alle Aufrufe über stdlib `urllib.request` (eigener User-Agent,
+10-s-Timeout, wirft nie — degradiert auf `reachable:false`/`status:null`).
+
+| Bestandteil | Beschreibung |
+|------|---------|
+| Status | Health-Chips Service/TEI/Qdrant (grün/rot), Modell + Embedding-Dim + Chunker-Version; Index-Stats (Dateien, Chunks), aktive Collection (+ vorherige) und Alias; Ingest mit human-readable `last_ok_age` (rot/Drift-Warnung ab > 15 min), Modus, `last_error`, `running` |
+| Aktionen | **Inkrementell** und **Voll-Reindex** (mit `confirm()`) → `POST /api/knowledge/reindex`; **Rollback** nur klickbar, wenn eine `previous_collection` existiert. Danach pollt das Panel `GET /api/knowledge`, bis `running_job` wieder `null` ist |
+| Testsuche | `POST /api/knowledge/search` mit Query-Box (top_k 5) — Trefferliste (Pfad, Score, Snippet) plus `top_score`/`margin`/`escalate`-Badge/`took_ms` |
+| Backend | `hestia/backend/knowledge_panel.py` — Fehlerkonvention `(http_status, payload)`; Validierungsfehler (`scope`, leere Query, `top_k` außerhalb 1–10) werfen `ValueError` → server.py antwortet **400**. Testbar ohne Netz (`base_url`/`token` sind injizierbar), Tests: `hestia/ci/test_knowledge_panel.py` (CI-Schritt „Knowledge-Panel testen (kein Netz)") |
+
+### Env-Variablen (hestia-Service in `hestia/docker-compose.yml`)
+
+| Variable | Bedeutung |
+|------|---------|
+| `KNOWLEDGE_URL` | Base-URL des obsidian-rag-Dienstes (Default `http://10.0.10.10:8390`) |
+| `KNOWLEDGE_ADMIN_TOKEN` | Admin-Token für `/admin/*` (Header `X-Admin-Token`) — nur in der .env auf dem Coder-Host. **Fehlt er, bleibt das Panel benutzbar**: `/health` zeigt den Status, die Admin-Aktionen melden klar „token fehlt" statt Crash |
 
 ## Rollout-Fortschritt
 

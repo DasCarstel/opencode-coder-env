@@ -40,9 +40,9 @@ let accBusy = $state(false)
 let wardrobeCosts = $state(null)
 let wardrobeError = $state(null)
 
-// Tab-Schaltung OpenCode ↔ Hermes ↔ Wardrobe ↔ KI-Gateway (Auswahl persistiert in localStorage, Default: opencode)
+// Tab-Schaltung OpenCode ↔ Hermes ↔ Wardrobe ↔ KI-Gateway ↔ Knowledge (Auswahl persistiert in localStorage, Default: opencode)
 const LS_TAB = 'hestia.tab'
-let tab = $state(['hermes', 'wardrobe', 'gateway'].includes(localStorage.getItem(LS_TAB))
+let tab = $state(['hermes', 'wardrobe', 'gateway', 'knowledge'].includes(localStorage.getItem(LS_TAB))
   ? localStorage.getItem(LS_TAB) : 'opencode')
 function setTab(t) {
   tab = t
@@ -1100,6 +1100,114 @@ $effect(() => {
   }
 })
 
+// ── Knowledge-Panel (obsidian-rag: GET /api/knowledge, POST reindex/search/rollback) ──
+// Backend: hestia/backend/knowledge_panel.py. Der RAG-Dienst läuft im LAN
+// (obsidian-rag, Docker-Host 8390); Admin-Aktionen brauchen KNOWLEDGE_ADMIN_TOKEN.
+let knowledge = $state(null)
+let knowledgeError = $state('')
+let knowledgeBusy = $state(false)
+let knowledgeNote = $state('')
+let knowledgeSearchBusy = $state(false)
+let knowledgeSearchResult = $state(null)
+let knowledgeQuery = $state('')
+
+const KNOWLEDGE_DRIFT_S = 900 // 15 min — darüber gilt der Index als drifted
+
+async function loadKnowledge() {
+  try {
+    knowledge = await api('/api/knowledge')
+    knowledgeError = ''
+  } catch (e) {
+    knowledgeError = e?.message || String(e)
+  }
+}
+
+// Drift-Warnung: last_ok_age_s fehlt (null → noch nie gelaufen) oder > 15 min.
+function knDrift(ingest) {
+  const age = Number(ingest?.last_ok_age_s)
+  return !Number.isFinite(age) || age > KNOWLEDGE_DRIFT_S
+}
+
+function knAge(v) {
+  const n = Number(v)
+  if (!Number.isFinite(n)) return '—'
+  if (n < 90) return `${Math.round(n)} s`
+  if (n < 5400) return `${Math.round(n / 60)} min`
+  return `${(n / 3600).toFixed(1)} h`
+}
+
+function knNum(v) {
+  return v == null || !Number.isFinite(Number(v)) ? '—' : Number(v).toLocaleString('de-DE')
+}
+
+// Nach einem Reindex ein paar Mal nachladen, bis running_job wieder null ist —
+// bricht ab, wenn der Tab verlassen wird (Polling bleibt bewusst tab-lokal).
+async function knowledgePollUntilIdle(attempts = 5) {
+  for (let i = 0; i < attempts; i++) {
+    await new Promise((r) => setTimeout(r, 3000))
+    if (tab !== 'knowledge') return
+    await loadKnowledge()
+    if (!knowledge?.status?.running_job) return
+  }
+}
+
+async function knowledgeReindex(scope) {
+  if (knowledgeBusy) return
+  if (scope === 'full' && !confirm('Voll-Reindex starten?\n\nDer komplette Index wird neu aufgebaut — das kann Minuten bis Stunden dauern.')) return
+  knowledgeBusy = true
+  knowledgeNote = ''
+  try {
+    await api('/api/knowledge/reindex', { body: { scope } })
+    knowledgeNote = scope === 'full' ? 'Voll-Reindex gestartet' : 'Inkrementeller Reindex gestartet'
+    knowledgeError = ''
+    await loadKnowledge()
+    knowledgeBusy = false
+    knowledgePollUntilIdle()
+  } catch (e) {
+    knowledgeError = 'Knowledge: ' + (e?.message || String(e))
+    knowledgeBusy = false
+  }
+}
+
+async function knowledgeRollback() {
+  if (knowledgeBusy) return
+  if (!confirm('Rollback auf die vorherige Collection starten?')) return
+  knowledgeBusy = true
+  knowledgeNote = ''
+  try {
+    await api('/api/knowledge/rollback', { body: {} })
+    knowledgeNote = 'Rollback ausgeführt'
+    knowledgeError = ''
+    await loadKnowledge()
+  } catch (e) {
+    knowledgeError = 'Knowledge: ' + (e?.message || String(e))
+  } finally {
+    knowledgeBusy = false
+  }
+}
+
+async function knowledgeSearch() {
+  if (knowledgeSearchBusy) return
+  if (!String(knowledgeQuery || '').trim()) {
+    knowledgeError = 'Knowledge: Suchbegriff fehlt'
+    return
+  }
+  knowledgeSearchBusy = true
+  try {
+    knowledgeSearchResult = await api('/api/knowledge/search', { body: { query: knowledgeQuery, top_k: 5 } })
+    knowledgeError = ''
+  } catch (e) {
+    knowledgeError = 'Knowledge: ' + (e?.message || String(e))
+  } finally {
+    knowledgeSearchBusy = false
+  }
+}
+
+// Beim Tab-Öffnen frisch laden (laufender Job im Admin-Status mit dabei).
+$effect(() => {
+  if (tab === 'knowledge') loadKnowledge()
+})
+
 function wpSetImageModel(id) {
   wpForm.image_model = id
   const m = (wardrobePanel?.image_models || []).find((x) => x.id === id)
@@ -1626,6 +1734,8 @@ setInterval(loadGateway, 60000)
     aria-selected={tab === 'wardrobe'} onclick={() => setTab('wardrobe')}>Wardrobe</button>
   <button class="tab tabGateway" class:tabOpen={tab === 'gateway'} role="tab"
     aria-selected={tab === 'gateway'} onclick={() => setTab('gateway')}>KI-Gateway</button>
+  <button class="tab tabKnowledge" class:tabOpen={tab === 'knowledge'} role="tab"
+    aria-selected={tab === 'knowledge'} onclick={() => setTab('knowledge')}>Knowledge</button>
 </div>
 
 <!-- gemeinsame Vorschlags-Darstellung (manueller Lauf + gespeicherter Automatik-Vorschlag) -->
@@ -3169,6 +3279,121 @@ setInterval(loadGateway, 60000)
 </div>
 {/if}
 
+{#if tab === 'knowledge'}
+<div class="tabWrap knowledge">
+  {#if knowledgeError}
+    <p class="muted" style="color:var(--err)">⚠ {knowledgeError}</p>
+  {/if}
+  {#if knowledgeNote}
+    <p class="muted" style="color:var(--ok)">✓ {knowledgeNote}</p>
+  {/if}
+
+  <!-- Karte 1: Status (Health-Chips + Index + Ingest) -->
+  <div class="card">
+    <div class="wpHeadRow">
+      <h2>Knowledge — Status</h2>
+      <button class="mini" onclick={loadKnowledge}>↻ Refresh</button>
+    </div>
+    {#if !knowledge && !knowledgeError}
+      <p class="muted">Lade Knowledge-Status…</p>
+    {:else if knowledge?.reachable}
+      <div class="wpSummary">
+        <span class="badge active">✓ obsidian-rag erreichbar</span>
+        <span class="badge {knowledge.health?.tei?.ok ? 'active' : 'err'}">TEI {knowledge.health?.tei?.ok ? 'ok' : 'fehler'}</span>
+        <span class="badge {knowledge.health?.qdrant?.ok ? 'active' : 'err'}">Qdrant {knowledge.health?.qdrant?.ok ? 'ok' : 'fehler'}</span>
+        <span class="muted mono">{knowledge.health?.tei?.model || '—'} · dim {knowledge.health?.index?.dim ?? '—'} · chunker v{knowledge.health?.index?.chunker_version ?? '—'}</span>
+      </div>
+      {#if knowledge.health?.tei?.error || knowledge.health?.qdrant?.error}
+        <p class="muted" style="color:var(--err)">⚠ {knowledge.health?.tei?.error || knowledge.health?.qdrant?.error}</p>
+      {/if}
+      {#if knowledge.status_error}
+        <p class="muted" style="color:var(--warn)">⚠ Admin-Status: {knowledge.status_error}</p>
+      {/if}
+      <dl class="gwChecks">
+        <dt>Index</dt>
+        <dd>{knNum(knowledge.health?.index?.files)} Dateien · {knNum(knowledge.health?.index?.chunks)} Chunks</dd>
+        <dt>Collection</dt>
+        <dd class="mono">
+          {knowledge.status?.active_collection || knowledge.health?.qdrant?.collection || '—'}{knowledge.status?.previous_collection ? ` (vorher: ${knowledge.status.previous_collection})` : ''}
+        </dd>
+        <dt>Alias</dt>
+        <dd class="mono">{knowledge.health?.qdrant?.alias || '—'}</dd>
+        <dt>Ingest</dt>
+        <dd>
+          {#if knDrift(knowledge.health?.ingest)}<span class="badge err">⚠ Drift (&gt; 15 min)</span>{/if}
+          letzter OK-Lauf: {knAge(knowledge.health?.ingest?.last_ok_age_s)} · Modus: {knowledge.health?.ingest?.last_mode || '—'}
+          {#if knowledge.health?.ingest?.running}<span class="badge active">läuft gerade</span>{/if}
+          {#if knowledge.health?.ingest?.last_error}<span class="badge err">Fehler: {knowledge.health.ingest.last_error}</span>{/if}
+        </dd>
+        {#if knowledge.status?.running_job}
+          <dt>Job</dt>
+          <dd><span class="badge active">läuft</span> {knowledge.status.running_job.scope || knowledge.status.running_job.mode || ''}</dd>
+        {/if}
+      </dl>
+    {:else}
+      <p class="muted">obsidian-rag nicht erreichbar{knowledge?.error ? ' — ' + knowledge.error : ''}</p>
+    {/if}
+  </div>
+
+  <!-- Karte 2: Aktionen (Admin) -->
+  <div class="card">
+    <h2>Knowledge — Aktionen</h2>
+    <div class="row">
+      <button onclick={() => knowledgeReindex('incremental')} disabled={knowledgeBusy || !knowledge?.reachable}>
+        {knowledgeBusy ? 'Läuft…' : '🔄 Inkrementell'}
+      </button>
+      <button onclick={() => knowledgeReindex('full')} disabled={knowledgeBusy || !knowledge?.reachable}>🧱 Voll-Reindex</button>
+      <button onclick={knowledgeRollback}
+        disabled={knowledgeBusy || !knowledge?.status?.previous_collection}
+        title={knowledge?.status?.previous_collection ? 'Auf die vorherige Collection zurückrollen' : 'Keine vorherige Collection vorhanden'}>⏪ Rollback</button>
+    </div>
+    <p class="muted knFootnote">Admin-Aktionen brauchen den Virtual-Key KNOWLEDGE_ADMIN_TOKEN (in der .env auf dem Coder-Host) — ohne Token meldet der Dienst „token fehlt". Rollback ist nur verfügbar, solange eine vorherige Collection existiert.</p>
+  </div>
+
+  <!-- Karte 3: Testsuche -->
+  <div class="card">
+    <h2>Knowledge — Testsuche</h2>
+    <form onsubmit={(e) => { e.preventDefault(); knowledgeSearch() }}>
+      <input bind:value={knowledgeQuery} placeholder="Suchbegriff (z. B. OpenBao AppRole)" style="max-width:420px" />
+      <button type="submit" disabled={knowledgeSearchBusy}>{knowledgeSearchBusy ? 'Suche…' : '🔎 Suchen'}</button>
+    </form>
+    {#if knowledgeSearchResult}
+      <div class="wpSummary">
+        <span>Top-Score: <b>{knowledgeSearchResult.top_score ?? '—'}</b></span>
+        <span>Margin: <b>{knowledgeSearchResult.margin ?? '—'}</b></span>
+        <span class="badge {knowledgeSearchResult.escalate ? 'warn' : 'active'}">{knowledgeSearchResult.escalate ? 'escalate' : 'ok'}</span>
+        <span class="muted">{knowledgeSearchResult.took_ms == null ? '—' : knowledgeSearchResult.took_ms + ' ms'} · {knowledgeSearchResult.n_results ?? (knowledgeSearchResult.hits || []).length} Treffer{knowledgeSearchResult.truncated ? ' · gekürzt' : ''}</span>
+      </div>
+      {#if knowledgeSearchResult.reason}
+        <p class="muted">{knowledgeSearchResult.reason}</p>
+      {/if}
+      {#if (knowledgeSearchResult.hits || []).length}
+        <table>
+          <thead>
+            <tr>
+              <th class="num">Score</th>
+              <th>Pfad</th>
+              <th>Auszug</th>
+            </tr>
+          </thead>
+          <tbody>
+            {#each knowledgeSearchResult.hits as h, i (i)}
+              <tr>
+                <td class="num">{h.score ?? '—'}</td>
+                <td class="mono">{h.path || '—'}{h.title ? ` — ${h.title}` : ''}</td>
+                <td class="knSnippet">{h.snippet || '—'}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      {:else}
+        <p class="muted wpEmpty">Keine Treffer.</p>
+      {/if}
+    {/if}
+  </div>
+</div>
+{/if}
+
 {#if tab === 'gateway'}
 <div class="tabWrap gateway">
   {#if gatewayError}
@@ -3545,4 +3770,11 @@ setInterval(loadGateway, 60000)
   .gwChip:hover .gwTip, .gwChip:focus .gwTip, .gwChip:focus-visible .gwTip,
   .gwChip.chipActive .gwTip { display: block; }
   .gwFootnote { margin: 10px 0 0; font-size: .78rem; }
+
+  /* ── Knowledge-Tab (obsidian-rag) ── */
+  .tabWrap.knowledge .card { border-left: 3px solid #b48ce8; }
+  .tabWrap.knowledge h2 { color: #cbb0f0; }
+  .tabBar .tab.tabKnowledge.tabOpen { border-color: #b48ce8; color: #cbb0f0; }
+  .knSnippet { max-width: 420px; white-space: normal; font-size: .82rem; }
+  .knFootnote { margin: 10px 0 0; font-size: .78rem; }
 </style>

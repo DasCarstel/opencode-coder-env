@@ -28,6 +28,10 @@ Endpoints (alle unter Basic Auth):
   GET  /api/model-health      Modell-Wächter: echter Hermes-Log-Verkehr (p50/p95, Stalls, Sperrliste, Dry-Run)
   POST /api/hermes/speed/run  Speed-Lauf starten (discovery|monitoring|probe, im Hintergrund)
   POST /api/hermes/speed/apply Speed-Empfehlung als Hermes-Primary anwenden (SOT via hermes.apply)
+  GET  /api/knowledge         Knowledge-Panel (obsidian-rag): Health + Admin-Status
+  POST /api/knowledge/reindex   Reindex anstoßen (scope "incremental"|"full")
+  POST /api/knowledge/search    RAG-Testsuche im Knowledge-Index (query, top_k 1–10)
+  POST /api/knowledge/rollback  Auf die vorherige Qdrant-Collection zurückrollen
   GET  /api/failover/status   Ausfallschutz-Zustand (… sowie eventStream, freeLimitUntil, lastEvent)
   GET  /api/failover/events   Ereignis-Ringpuffer des Ausfallschutzes (read-only)
   POST /api/failover/settings Ausfallschutz-Einstellungen (SOT-Commit + STATE-Update)
@@ -66,6 +70,7 @@ import rollout as rollout_mod  # noqa: E402
 import wardrobe_costs as wardrobe_mod  # noqa: E402
 import wardrobe_panel as wardrobe_panel_mod  # noqa: E402
 import wardrobe_billing as wardrobe_billing_mod  # noqa: E402
+import knowledge_panel as knowledge_mod  # noqa: E402
 
 STATIC_DIR = os.environ.get(
     "HESTIA_STATIC", os.path.join(os.path.dirname(BASE_DIR), "frontend", "dist")
@@ -542,12 +547,24 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:  # noqa: BLE001
                 _log(f"wardrobe billing error: {e}")
                 return self._json({"error": str(e)}, 500)
+        if path == "/api/knowledge":
+            # Knowledge-Panel: obsidian-rag beobachten (Health + Admin-Status,
+            # GET /health key-frei + /admin/status mit X-Admin-Token).
+            # Nie-ausfallen-Absicherung wie /api/hermes — payload() wirft
+            # ohnehin nie (health/status degradieren auf None + error).
+            try:
+                return self._json(knowledge_mod.payload())
+            except Exception as e:  # noqa: BLE001
+                _log(f"knowledge status error: {e}")
+                return self._json({"error": str(e)}, 502)
         if path in ("/api/apply", "/api/suggest", "/api/rollout",
                     "/api/accounts/check", "/api/accounts/switch",
                     "/api/hermes/apply", "/api/hermes/speed/run", "/api/hermes/speed/apply",
                     "/api/failover/settings", "/api/wardrobe/settings",
                     "/api/failover/check", "/api/suggest/settings",
-                    "/api/benchmarks/refresh", "/api/dcp/settings"):
+                    "/api/benchmarks/refresh", "/api/dcp/settings",
+                    "/api/knowledge/reindex", "/api/knowledge/search",
+                    "/api/knowledge/rollback"):
             return self._json(
                 {"error": f"{path} ist POST-only (der Aufruf kam als GET an)"}, 405
             )
@@ -936,6 +953,45 @@ class Handler(BaseHTTPRequestHandler):
                     res["text_model_dispatch_error"] = str(e)
                     _log(f"wardrobe model dispatch error: {e}")
             return self._json(res)
+
+        if path == "/api/knowledge/reindex":
+            # obsidian-rag Reindex anstoßen (incremental|full). Validierung
+            # wirft ValueError → 400; 409 (Job läuft) kommt als Status mit
+            # deutscher Meldung durch, 502 wenn der Dienst nicht erreichbar ist.
+            try:
+                payload = self._body()
+                status, res = knowledge_mod.trigger(payload.get("scope"))
+                return self._json(res, status)
+            except ValueError as e:
+                return self._json({"error": str(e)}, 400)
+            except Exception as e:
+                _log(f"knowledge reindex error: {e}")
+                return self._json({"error": str(e)}, 500)
+
+        if path == "/api/knowledge/search":
+            # RAG-Testsuche: query + top_k (1–10) validiert, sonst 400.
+            # Suchantwort (hits/top_score/margin/escalate/…) unverändert.
+            try:
+                payload = self._body()
+                status, res = knowledge_mod.search(
+                    payload.get("query"), payload.get("top_k", 5))
+                return self._json(res, status)
+            except ValueError as e:
+                return self._json({"error": str(e)}, 400)
+            except Exception as e:
+                _log(f"knowledge search error: {e}")
+                return self._json({"error": str(e)}, 500)
+
+        if path == "/api/knowledge/rollback":
+            # Rollback auf die vorherige Qdrant-Collection; 409, wenn es keine
+            # vorherige Collection gibt (Upstream-Meldung unverändert).
+            try:
+                self._body()
+                status, res = knowledge_mod.rollback()
+                return self._json(res, status)
+            except Exception as e:
+                _log(f"knowledge rollback error: {e}")
+                return self._json({"error": str(e)}, 500)
 
         if path == "/api/rollout":
             # Force-Rollout über rollout.py: Dispatch + Live-Verifikation
