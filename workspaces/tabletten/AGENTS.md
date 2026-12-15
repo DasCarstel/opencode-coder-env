@@ -22,14 +22,13 @@ Session-lokal in `opencode.json` festgelegt — bewusst nur zwei:
 
 Dazu kommt **ssh-mcp** aus der globalen Config des general-Profils
 (`config-general.toml`, also ausschließlich `carsten-pc`) — hier nicht nötig,
-aber harmlos. **notion und super-productivity sind weg**: die standen in
-`workspaces/general/opencode.json` und wurden nur vererbt.
+aber harmlos.
 
 ## Lage im Repo
 Der Space liegt unter `workspaces/tabletten/` — **neben** dem Profilordner
 `workspaces/general/`, nicht darin. Grund: OpenCode mischt die Config aller
-Elternverzeichnisse ein; unter `workspaces/general/` würde er notion und
-super-productivity erben. Der Start läuft trotzdem im general-Container
+Elternverzeichnisse ein; der Space definiert seine MCPs bewusst selbst und
+erbt nichts. Der Start läuft trotzdem im general-Container
 (`WS_LIST`-Eintrag `Tabletten:../tabletten`).
 
 ## Bestand

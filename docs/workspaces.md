@@ -68,9 +68,7 @@ Der Schlüssel ist exklusiv (`secret/data/mcp/ssh-mcp-pc`), und der Workspace l�
 minimal berechtigten AppRole `mcp-general` (Policy `mcp-server-general`) statt der
 gemeinsamen `mcp-server`. Krefeld- und Kleve-Hosts bleiben unerreichbar: deren Profile
 existieren in dieser Config nicht und das Krefelder/Kleve-VLAN ist nicht angebunden. Verfügbar
-sind außerdem OpenCloud (privater Space), ein PDF-MCP und **super-productivity**
-(Todolisten, session-lokal in `opencode.json`, nicht im Health-Space). Dazu
-**notion** (Notions gehosteter MCP, OAuth, ebenfalls session-lokal).
+sind außerdem OpenCloud (privater Space) und ein PDF-MCP.
 
 Innerhalb des General-Profils läuft zusätzlich der **Herdr-Space „Health"**
 (`workspaces/general/health/`, Agent `opencode-health`): Training über den
@@ -80,19 +78,17 @@ Einkäufe über den **picnic-MCP** (npm `mcp-picnic@1.15.1`, direkter Dateipfad
 `/usr/lib/node_modules/mcp-picnic/bin/mcp-server.js` statt npm-Bin; Session-/Device-Files
 unter `/root/.picnic`). Seine Session-Config `opencode.json` definiert opengym,
 picnic und yazio session-lokal; ocis und pdf kommen aus der globalen Config.
-**super-productivity ist bewusst nicht im Health-Space verfügbar** (nur
-General-Space). Die Zugangsdaten
+Die Zugangsdaten
 liegen in OpenBao (`secret/data/mcp/opengym|picnic|yazio`) und sind Teil der
 `mcp-server-general`-Policy.
 
 Ebenfalls im General-Profil: der Herdr-Space **„Tabletten"**
 (`workspaces/tabletten/`, Agent `opencode-tabletten`). Er liegt bewusst **neben**
 dem Profilordner statt darin: OpenCode mischt die Configs aller Elternverzeichnisse
-ein, sonst würde er notion und super-productivity aus
-`workspaces/general/opencode.json` erben. Der Space läuft trotzdem im
-general-Container (`WS_LIST`-Eintrag `Tabletten:../tabletten`). Seine
+ein, der Space definiert seine MCPs deshalb bewusst selbst. Der Space läuft trotzdem
+im general-Container (`WS_LIST`-Eintrag `Tabletten:../tabletten`). Seine
 `opencode.json` enthält nur **ocis** (privater Obsidian-Vault) und **pdf** — kein
-SSH, kein notion, kein super-productivity. Er dient ausschließlich dem
+SSH. Er dient ausschließlich dem
 Medikamenten-Katalog unter `/01-Gesundheit/Tabletten-Wiki/`; die Fachregeln
 (ID-System mit Beschwerde-Buchstaben, MHD-Format, Bestand/Archiv, To-Go) stehen
 im Skill `tabletten-wiki` (`skills/tabletten/`), der nur in diesem Space

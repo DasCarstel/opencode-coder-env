@@ -6,8 +6,7 @@ Health-Space innerhalb des general-Profils (eigener Herdr-Workspace
 ssh-mcp). Hier läuft das Training- und Ernährungs-Management: **Training via
 openGym-MCP** (session-lokal in `opencode.json`), **Ernährung via yazio-MCP**,
 **Picnic-Einkäufe via picnic-MCP**. ocis
-und pdf kommen aus der globalen Config. **super-productivity ist bewusst NICHT
-im Health-Space verfügbar** — es bleibt auf den General-Space beschränkt.
+und pdf kommen aus der globalen Config.
 
 ## MCP-Server (session-lokal)
 - **opengym** (remote) – `https://gym.mueller-nas.de/mcp`, Bearer-Token aus
