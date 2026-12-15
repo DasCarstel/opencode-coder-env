@@ -253,11 +253,20 @@ def main():
     # ── 8: Mini-YAML ────────────────────────────────────────────────────────
     check("Mini-YAML: führendes '@' wird gequoted (YAML-Indikator)",
           gp._emit_scalar("@sylphx/anymd@8.5.1") == '"@sylphx/anymd@8.5.1"')
-    check("Mini-YAML: Registry-Datei parsebar mit erwarteten 14 Einträgen "
-          "(7 Wrapper-/Neu-Server + 7 Bestands-Server; homeassistant-kleve "
-          "2026-12-14 entfernt — Boot-Race-Fix, vom Hermes-Host nie "
-          "erreichbar)",
-          len(gp.load_registry(REPO_ROOT)) == 14)
+    check("Mini-YAML: Registry-Datei parsebar mit erwarteten 15 Einträgen "
+          "(8 Wrapper-/Neu-Server inkl. music-assistant + 7 Bestands-Server; "
+          "homeassistant-kleve 2026-12-14 entfernt — Boot-Race-Fix, vom "
+          "Hermes-Host nie erreichbar)",
+          len(gp.load_registry(REPO_ROOT)) == 15
+          and "music-assistant" in gp.load_registry(REPO_ROOT))
+    ha = gp.yaml_load(profiles["homeassistant"]["config.yaml"].split("\n\n", 1)[1])
+    check("homeassistant-Profil: music-assistant als HTTP-MCP mit Token-Ref",
+          "music-assistant" in ha.get("mcp_servers", {})
+          and "mcp-music-assistant"
+          in ha["platform_toolsets"]["api_server"]
+          and ha["mcp_servers"]["music-assistant"]["type"] == "http"
+          and "${env:MUSIC_ASSISTANT_TOKEN}"
+          in ha["mcp_servers"]["music-assistant"]["headers"]["Authorization"])
     check("Mini-YAML: Rundtrip profiles.yaml",
           gp.yaml_dump(gp.yaml_load(open(
               os.path.join(REPO_ROOT, "hermes", "profiles.yaml"),

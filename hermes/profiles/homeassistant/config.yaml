@@ -30,11 +30,18 @@ mcp_servers:
     command: ssh-mcp
     args:
       - "--config=/root/.config/ssh-mcp/config-full.toml"
+  music-assistant:
+    type: http
+    url: "http://10.0.10.10:8095/mcp/v1"
+    headers:
+      Accept: application/json, text/event-stream
+      Authorization: "Bearer ${env:MUSIC_ASSISTANT_TOKEN}"
 platform_toolsets:
   api_server:
     - mcp-homeassistant
     - mcp-ocis-private
     - mcp-ssh-mcp
+    - mcp-music-assistant
     - memory
     - skills
     - terminal

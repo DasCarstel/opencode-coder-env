@@ -88,6 +88,17 @@ servers:
     headers:
       Accept: application/json
       Authorization: "Bearer ${env:OPENGYM_TOKEN}"
+  music-assistant:
+    type: http
+    # Music Assistant (docker-host, network_mode: host) — eingebautes
+    # FastMCP-Plugin `fastmcp_server`, gemountet unter /mcp/v1. Direkter
+    # Host-Port statt https://music.mueller-nas.de, weil die Domain hinter
+    # Authentik-SSO liegt (Hermes kann den SSO-Redirect nicht mitmachen);
+    # abgeschottet per require_auth=true + MA-Long-lived-Token.
+    url: http://10.0.10.10:8095/mcp/v1
+    headers:
+      Accept: "application/json, text/event-stream"
+      Authorization: "Bearer ${env:MUSIC_ASSISTANT_TOKEN}"
   ssh-mcp:
     type: stdio
     # Docker-Host-Variante (config-full.toml), wie in

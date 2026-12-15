@@ -53,6 +53,14 @@ env_map:
 overrides:
   "general/health":
     name: health
+  "infrastructure/homeassistant":
+    # Home-Assistant-Spezialist bekommt zusätzlich den Music-Assistant-MCP
+    # (Musik steuern über Hermes, auch wenn das Profil direkt angesprochen wird).
+    mcp:
+      - homeassistant
+      - ocis
+      - ssh-mcp
+      - music-assistant
   "minijob":
     name: mueller-connect
     # minijob/opencode.json hat keine mcp-Sektion → explizit setzen.
