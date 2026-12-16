@@ -26,6 +26,11 @@
 # 5a) OPENCODE_SERVER_PASSWORD aus OpenBao (secret/data/mcp/hermes-opencode-service)
 #     in /opt/data/.env mergen — bewusst NUR Hermes; startup.sh und die
 #     OpenCode-Config bleiben unangetastet
+# 5b) weitere Hermes-Secrets (HA_LLA_TOKEN, HA_KLEVE_LLA_TOKEN, HOMARR_API_KEY,
+#     AUTHENTIK_TOKEN) aus OpenBao in die Haupt-.env mergen — Mapping siehe
+#     BAO_SECRETS unten. Fail-safe: Pfad/Feld nicht lesbar oder zu kurz →
+#     Warnung, bestehender Wert bleibt. Läuft VOR dem Profil-.env-Sync (6a),
+#     damit die Profile die frischen Werte im selben Apply erben.
 # 6) dasselbe für jedes weitere SOT-Profil ("profiles") — der Multiplexer
 #    bedient mehrere Profile mit je eigenen Dateien unter /opt/data/profiles/
 # 6a) Profil-.envs ADDITIV mit der Haupt-.env abgleichen (/opt/data/.env →
@@ -49,6 +54,7 @@
 #   OPENBAO_ROLE_ID       optional — AppRole-Login für den Service-Passwort-Sync (5a)
 #   OPENBAO_APPROLE_SECRET_ID  optional — geht nur per stdin an curl, nie in argv
 #   HERMES_SYNC_SERVICE_PASSWORD  Default true; false = .env-Passwort unangetastet
+#   HERMES_SYNC_BAO_SECRETS  Default true; false = .env-Secret-Sync (5b) auslassen
 #   CODER_SSH_HOST        Default 10.0.10.17
 #   CODER_SSH_KEY         Default ~/.ssh/id_ed25519_coderdeploy
 #   SINGLE                true = nur das aktive Abo in den Pool (Default false)
@@ -69,6 +75,17 @@ SECRET_PATH="secret/data/mcp/opencode-go"
 # HERMES_SYNC_SERVICE_PASSWORD=false — dann bleibt der bestehende Wert stehen.
 SERVICE_SECRET_PATH="secret/data/mcp/hermes-opencode-service"
 HERMES_SYNC_SERVICE_PASSWORD="${HERMES_SYNC_SERVICE_PASSWORD:-true}"
+# 5b) Weitere Secrets live aus OpenBao in die Haupt-.env mergen. Format je
+# Zeile: ENV_NAME|secret_path|field|min_length. Fail-safe wie bei 5a: Pfad
+# nicht lesbar, Feld fehlt oder Wert zu kurz → Warnung, bestehender Wert
+# bleibt; die .env wird bei gar keinem Wert unangetastet gelassen.
+HERMES_SYNC_BAO_SECRETS="${HERMES_SYNC_BAO_SECRETS:-true}"
+BAO_SECRETS=(
+  "HA_LLA_TOKEN|secret/data/mcp/homeassistant|api_key|100"
+  "HA_KLEVE_LLA_TOKEN|secret/data/mcp/homeassistant-kleve|api_key|100"
+  "HOMARR_API_KEY|secret/data/mcp/homarr|api_key|20"
+  "AUTHENTIK_TOKEN|secret/data/mcp/authentik|api_key|20"
+)
 # SOT der Konten — dort steht der Name des aktiven opencode-go-Abos (default1..3).
 HESTIA_ACCOUNTS_PATH="${HESTIA_ACCOUNTS_PATH:-${SOT_PATH%/*}/hestia-accounts.jsonc}"
 CONFIG_IN_CONTAINER="/opt/data/config.yaml"
@@ -693,6 +710,124 @@ PY
   echo "✓ [$label] OPENCODE_SERVER_PASSWORD aus OpenBao synchronisiert (Hermes-only · Backup: $env_file.bak-hestia-*)"
 }
 
+# --- 5b) Weitere Hermes-Secrets aus OpenBao in die Haupt-.env ------------------
+# Liest die in BAO_SECRETS gemappten Pfade (AppRole bevorzugt, sonst
+# OPENBAO_TOKEN_FILE) und merged je ENV_NAME genau eine Zeile in
+# /opt/data/.env — der 401-Fall vom 2026-12-15 (HA_LLA_TOKEN wurde am
+# 2026-10-18 in OpenBao rotiert, die Hermes-.env nie nachgezogen) kann so
+# nicht mehr passieren, solange der Apply nach einer Rotation läuft.
+# Werte wandern ausschließlich über Dateien/stdin, nie über argv und nie ins
+# Log (nur Längen). Fail-safe: nicht lesbarer Pfad, fehlendes Feld oder zu
+# kurzer Wert → Warnung, bestehender Wert bleibt; lädt GAR kein Wert, bleibt
+# die .env unangetastet. Läuft VOR dem Profil-.env-Sync (6a), damit die
+# Profile die frischen Werte im selben Apply erben.
+sync_hermes_bao_secrets() {
+  local env_file="$1" label="$2"
+  if [[ "$HERMES_SYNC_BAO_SECRETS" != "true" ]]; then
+    echo "→ [$label] Secret-Sync (5b) deaktiviert (HERMES_SYNC_BAO_SECRETS=false)"
+    return 0
+  fi
+  local token=""
+  if [[ -n "${OPENBAO_ROLE_ID:-}" && -n "${OPENBAO_APPROLE_SECRET_ID:-}" ]]; then
+    # AppRole-Login: die secret_id geht per stdin an curl (--data @-), taucht
+    # also weder in argv noch im Workflow-Log auf.
+    token="$(printf '{"role_id":"%s","secret_id":"%s"}' "$OPENBAO_ROLE_ID" "$OPENBAO_APPROLE_SECRET_ID" \
+      | curl -sS -H 'Content-Type: application/json' --data @- "$OPENBAO_ADDR/v1/auth/approle/login" 2>/dev/null \
+      | python3 -c 'import json, sys
+try:
+    print((json.load(sys.stdin).get("auth") or {}).get("client_token") or "")
+except Exception:
+    print("")')" || token=""
+  elif [[ -r "$OPENBAO_TOKEN_FILE" ]]; then
+    token="$(tr -d ' \r\n' <"$OPENBAO_TOKEN_FILE" 2>/dev/null)" || token=""
+  fi
+  if [[ -z "$token" ]]; then
+    echo "⚠ [$label] OpenBao nicht nutzbar (AppRole unvollständig/fehlgeschlagen oder $OPENBAO_TOKEN_FILE fehlt) — 5b-Secrets bleiben unangetastet" >&2
+    return 0
+  fi
+  local entry name path field minlen val_len fetched=0
+  local -a ok_names=() missing=()
+  for entry in "${BAO_SECRETS[@]}"; do
+    IFS='|' read -r name path field minlen <<<"$entry"
+    curl -sS -H "X-Vault-Token: $token" "$OPENBAO_ADDR/v1/$path" 2>/dev/null >"$WORK/bao-$name.json" || true
+    python3 - "$WORK/bao-$name.json" "$WORK/bao-$name" "$field" <<'PY'
+import json, sys
+val = ""
+try:
+    data = (json.load(open(sys.argv[1], encoding="utf-8")).get("data") or {}).get("data") or {}
+    val = str(data.get(sys.argv[3]) or "").strip()
+except Exception:
+    val = ""
+open(sys.argv[2], "w", encoding="utf-8").write(val)
+PY
+    val_len="$(wc -c <"$WORK/bao-$name" 2>/dev/null || echo 0)"
+    if (( val_len < minlen )); then
+      missing+=("$name ($path:$field, $val_len Zeichen)")
+      rm -f "$WORK/bao-$name"
+    else
+      ok_names+=("$name")
+      fetched=$((fetched + 1))
+    fi
+  done
+  if (( fetched == 0 )); then
+    echo "⚠ [$label] OpenBao liefert keinen der 5b-Werte${missing:+ (${missing[*]})} — .env bleibt unverändert" >&2
+    return 0
+  fi
+  if (( ${#missing[@]} )); then
+    echo "⚠ [$label] 5b: übersprungen — ${missing[*]} (bestehende Werte bleiben)" >&2
+  fi
+  local base
+  base="$(basename "$env_file")"
+  # Sicherheitsnetz wie bei write_api_server: leere/unlesbare .env nie überschreiben.
+  if ! "${SSH[@]}" "docker exec '$HERMES_CONTAINER' cat $env_file" >"$WORK/$base.bao.old" \
+     || [[ ! -s "$WORK/$base.bao.old" ]]; then
+    echo "✗ [$label] $env_file nicht lesbar oder leer — 5b-Secrets nicht geschrieben (bestehende .env unveraendert)" >&2
+    return 1
+  fi
+  python3 - "$WORK/$base.bao.old" "$WORK/$base.bao.new" "$WORK" "${ok_names[*]}" >"$WORK/$base.bao.new" <<'PY'
+import json, os, re, sys
+
+old = open(sys.argv[1], encoding="utf-8", errors="replace").read().splitlines()
+work, names = sys.argv[3], sys.argv[4].split()
+# Frische Werte stehen in lokalen Dateien $WORK/bao-<name> — nie in argv.
+vals = {n: open(os.path.join(work, f"bao-{n}"), encoding="utf-8").read() for n in names}
+
+out, replaced = [], set()
+for line in old:
+    m = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=", line)
+    key = m.group(1) if m else None
+    if key in vals:
+        if key in replaced:            # Dubletten fallen weg
+            continue
+        replaced.add(key)
+        out.append(f"{key}={vals[key]}")
+        continue
+    out.append(line)
+for key, v in vals.items():
+    if key not in replaced:
+        out.append(f"{key}={v}")
+
+# Nach dem Merge: genau eine Zeile je Key, exakt der OpenBao-Wert.
+for key, v in vals.items():
+    hits = [l for l in out if re.match(rf"^{re.escape(key)}\s*=", l)]
+    if len(hits) != 1 or hits[0].split("=", 1)[1].strip() != v:
+        sys.stderr.write(f"  → [5b] Merge-Ergebnis für {key} unplausibel\n")
+        sys.exit(1)
+sys.stderr.write("  → [5b] Werte gesetzt (nur Längen): "
+                 + ", ".join(f"{k} ({len(v)} Zeichen)" for k, v in vals.items()) + "\n")
+sys.stdout.write("\n".join(out) + "\n")
+PY
+  if cmp -s "$WORK/$base.bao.old" "$WORK/$base.bao.new"; then
+    echo "→ [$label] 5b-Secrets bereits aktuell — .env unverändert"
+    return 0
+  fi
+  # Backup VOR dem In-place-Schreiben (ein mv auf /opt/data scheitert im Volume) …
+  "${SSH[@]}" "docker exec '$HERMES_CONTAINER' sh -lc 'cp -a $env_file $env_file.bak-hestia-\$(date +%s)'"
+  # … dann in-place überschreiben; nur diese Funktion fasst die Zeilen an.
+  "${SSH[@]}" "docker exec -i '$HERMES_CONTAINER' sh -lc 'cat > $env_file && chown hermes:hermes $env_file && chmod 600 $env_file'" <"$WORK/$base.bao.new"
+  echo "✓ [$label] 5b-Secrets aus OpenBao synchronisiert (${ok_names[*]} · Backup: $env_file.bak-hestia-*)"
+}
+
 # Immer anwenden — unabhaengig von POOL_FOLLOW. Faellt die Validierung durch,
 # bricht das Skript ab (set -e) und die .env bleibt unveraendert.
 write_api_server "$ENV_IN_CONTAINER" "default"
@@ -1235,6 +1370,11 @@ PYNAMES
 fi
 
 printf '%s' "$VISION_PATCH" >"$WORK/aux-patch.json"
+
+# --- 5b) Weitere Secrets aus OpenBao in die Haupt-.env -------------------------
+# Bewusst VOR dem Profil-.env-Sync (6a), damit die Profile die frischen Werte
+# im selben Apply erben.
+sync_hermes_bao_secrets "$ENV_IN_CONTAINER" "default"
 
 # --- 6a) Profil-.envs mit der Haupt-.env abgleichen ---------------------------
 # Hermes liest die Keys eines Profils NUR aus dessen eigener .env

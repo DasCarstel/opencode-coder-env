@@ -51,6 +51,29 @@ SOUL.md-Ersatz — die Persona bleibt manuell). Die Regeln der Ableitung
 - **Regressionstests:** `python3 hestia/ci/test_gen_profiles.py`; beide Schritte
   laufen zusätzlich im Workflow `validate-hestia-config`.
 
+### Secrets live aus OpenBao (5a/5b)
+
+Die `.env`-Secrets von Hermes haben zwei Bezugsarten:
+
+- **Live aus OpenBao** (beim jedem Apply neu gelesen): `OPENCODE_GO_API_KEY*`
+  (Abo-Pool, Schritt 5), `OPENCODE_SERVER_PASSWORD`
+  (`secret/data/mcp/hermes-opencode-service`, Schritt 5a) und die
+  OpenBao-gemappten Secrets des Schritts **5b**
+  (`HERMES_SYNC_BAO_SECRETS`, Default true, Mapping in `BAO_SECRETS`
+  in [`hestia/ci/apply-hermes.sh`](../hestia/ci/apply-hermes.sh):
+  `HA_LLA_TOKEN`, `HA_KLEVE_LLA_TOKEN`, `HOMARR_API_KEY`, `AUTHENTIK_TOKEN`).
+  Das verhindert den 401-Fall vom 2026-12-15 (OpenBao rotierte
+  `secret/data/mcp/homeassistant` am 18.10.2026, die Hermes-.env zog nie
+  nach → Hermes konnte Home Assistant nicht mehr steuern). Fail-safe wie
+  bei 5a: Pfad nicht lesbar, Feld fehlt oder Wert zu kurz → Warnung,
+  bestehender Wert bleibt.
+- **Statisch (SOT):** alle übrigen Keys. Rotiert OpenBao eines davon, muss
+  die SOT aktualisiert und der Apply neu laufen gelassen werden.
+
+Schritt 5b läuft **vor** dem Profil-.env-Sync (6a), damit die Profile die
+frischen Werte im selben Apply erben. Regressionstests: Abschnitt `[16b]`
+in `python3 hestia/ci/test_hermes.py`.
+
 ### Profil-`.env`s (Live, im Volume)
 
 Die generierten Profile lesen ihre MCP-Keys **nur** aus ihrer eigenen `.env`

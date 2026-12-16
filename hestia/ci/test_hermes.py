@@ -789,6 +789,87 @@ def main():
                   proc3.returncode == 2 and "nicht lesbar" in proc3.stderr,
                   (proc3.stdout + proc3.stderr).strip())
 
+    print("\n[16b] apply-hermes.sh: Secret-Sync aus OpenBao (5b)")
+    # Der 401-Fall vom 2026-12-15: OpenBao rotierte HA_LLA_TOKEN am 18.10.,
+    # die Hermes-.env wurde nie nachgezogen. Schritt 5b mergt die gemappten
+    # Secrets (BAO_SECRETS) VOR dem Profil-.env-Sync in die Haupt-.env.
+    # Der Test prüft Mapping, Reihenfolge, Merge-Semantik und Log-Sicherheit
+    # ohne Netz und ohne Container.
+    bao_merge = re.search(
+        r'python3 - "\$WORK/\$base\.bao\.old" "\$WORK/\$base\.bao\.new" "\$WORK" "\$\{ok_names\[\*\]\}" >"\$WORK/\$base\.bao\.new" <<\'PY\'\n(.*?)\nPY\n',
+        sh_src, re.S)
+    if bao_merge is None:
+        check("5b-Merge aus apply-hermes.sh extrahiert", False,
+              "heredoc nicht gefunden")
+    else:
+        bao_src = bao_merge.group(1)
+        ok, detail = True, ""
+        try:
+            compile(bao_src, "bao-merge.py", "exec")
+        except SyntaxError as exc:
+            ok, detail = False, str(exc)
+        check("5b-Merge heredoc kompiliert", ok, detail)
+
+        # Statisch: Mapping, Deaktivier-Schalter, Aufruf vor dem Profil-Sync.
+        check("5b: Mapping enthält die vier geprüften Pfade",
+              all(s in sh_src for s in (
+                  "HA_LLA_TOKEN|secret/data/mcp/homeassistant|api_key|100",
+                  "HA_KLEVE_LLA_TOKEN|secret/data/mcp/homeassistant-kleve|api_key|100",
+                  "HOMARR_API_KEY|secret/data/mcp/homarr|api_key|20",
+                  "AUTHENTIK_TOKEN|secret/data/mcp/authentik|api_key|20")))
+        check("5b: deaktivierbar (HERMES_SYNC_BAO_SECRETS)",
+              'HERMES_SYNC_BAO_SECRETS="${HERMES_SYNC_BAO_SECRETS:-true}"' in sh_src)
+        i_bao = sh_src.find('sync_hermes_bao_secrets "$ENV_IN_CONTAINER" "default"')
+        i_prof = sh_src.find("6a) Profil-.envs mit der Haupt-.env abgleichen")
+        check("5b: läuft VOR dem Profil-.env-Sync (6a)",
+              0 < i_bao < i_prof, f"i_bao={i_bao} i_prof={i_prof}")
+        check("5b: Fail-safe — unlesbare .env bricht ohne Überschreiben ab",
+              "nicht lesbar oder leer — 5b-Secrets nicht geschrieben" in sh_src)
+        check("5b: Backup vor dem Write-back",
+              "cp -a $env_file $env_file.bak-hestia-" in sh_src)
+
+        # Funktionaler Trockentest: Werte aus bao-<name>-Dateien, gemappte
+        # Keys aktualisiert, übersprungener Key behält Alt-Wert, fremde
+        # Keys/Kommentare bleiben, stderr enthält nur Längen.
+        with tempfile.TemporaryDirectory() as tmp:
+            old_env = os.path.join(tmp, "main.env")
+            new_env = os.path.join(tmp, "main.new.env")
+            work = tmp  # bao-<name>-Dateien liegen direkt im Workdir
+            with open(old_env, "w", encoding="utf-8") as fh:
+                fh.write("# Haupt-.env\n"
+                         "HA_LLA_TOKEN=alt-ha\n"
+                         "HA_KLEVE_LLA_TOKEN=alt-kleve\n"
+                         "HOMARR_API_KEY=alt-homarr\n"
+                         "AUTHENTIK_TOKEN=alt-auth\n"
+                         "OTHER=bleibt\n")
+            fresh = {"HA_LLA_TOKEN": "neu-ha-token",
+                     "HA_KLEVE_LLA_TOKEN": "neu-kleve-token",
+                     "AUTHENTIK_TOKEN": "neu-auth-token"}  # HOMARR fehlt (Pfad nicht lesbar)
+            for name, val in fresh.items():
+                with open(os.path.join(work, f"bao-{name}"), "w", encoding="utf-8") as fh:
+                    fh.write(val)
+            merge_file = os.path.join(tmp, "bao-merge.py")
+            with open(merge_file, "w", encoding="utf-8") as fh:
+                fh.write(bao_src)
+            proc = subprocess.run(
+                [sys.executable, merge_file, old_env, new_env, work,
+                 " ".join(fresh)], capture_output=True, text=True)
+            with open(new_env, "w", encoding="utf-8") as fh:
+                fh.write(proc.stdout)
+            merged = proc.stdout
+            check("Merge: frische Werte gesetzt",
+                  all(f"{k}={v}" in merged for k, v in fresh.items()), merged)
+            check("Merge: übersprungener Key (HOMARR) behält Alt-Wert",
+                  "HOMARR_API_KEY=alt-homarr" in merged)
+            check("Merge: fremde Keys/Kommentare bleiben",
+                  "OTHER=bleibt" in merged and merged.startswith("# Haupt-.env\n"))
+            check("Merge: genau eine Zeile je Key",
+                  all(merged.count(f"{k}=") == 1 for k in fresh))
+            check("Merge: nur Längen im stderr, keine Werte",
+                  proc.returncode == 0 and "Zeichen)" in proc.stderr
+                  and "neu-ha-token" not in proc.stderr and "alt-ha" not in proc.stderr,
+                  proc.stderr.strip())
+
     return 1 if fails else 0
 
 
