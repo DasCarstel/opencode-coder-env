@@ -173,6 +173,25 @@ else:
                                  data=body, method="PUT", headers=hdrs)
     urllib.request.urlopen(req, timeout=15).read()
     print("  ✓ Policy additiv um secret/data/mcp/unifi erweitert")
+
+# Nachtrag mcp-gateway (Craft-MCP-Gateway-Token für die Coder-Container).
+# Die deployed Policy ist eine explizite Allowlist ohne secret/data/mcp/*-
+# Wildcard – daher den Live-Stand neu holen, damit keine bestehende Regel
+# (z. B. eine gerade ergänzte uni-Regel) durch den nächsten PUT verloren geht.
+req = urllib.request.Request(addr + "/v1/sys/policies/acl/mcp-server",
+                             headers=hdrs, method="GET")
+policy = json.load(urllib.request.urlopen(req, timeout=15)).get("data", {}).get("policy", "")
+if "secret/data/mcp/mcp-gateway" in policy:
+    print("  ✓ Policy enthält mcp-gateway bereits")
+else:
+    zusatz = ('path "secret/data/mcp/mcp-gateway" { capabilities = ["read", "list"] }\n'
+              'path "secret/metadata/mcp/mcp-gateway" { capabilities = ["read", "list"] }\n')
+    policy = policy.rstrip("\n") + "\n" + zusatz
+    body = json.dumps({"policy": policy}).encode()
+    req = urllib.request.Request(addr + "/v1/sys/policies/acl/mcp-server",
+                                 data=body, method="PUT", headers=hdrs)
+    urllib.request.urlopen(req, timeout=15).read()
+    print("  ✓ Policy additiv um mcp-gateway erweitert")
 PY
 fi
 
