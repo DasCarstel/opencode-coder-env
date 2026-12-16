@@ -32,16 +32,17 @@ Server verwaltet.
 |------|-----------|-----------|
 | `coder-infra` | `infrastructure`, `hermes`¹ | Zugriff auf das interne VLAN |
 | `coder-gen` | `general` | isoliert, kein internes VLAN; erreicht nur den Carsten-PC (`10.0.0.20`, VLAN `10.0.0.0/24`) per NAT |
-| `coder-mc` | `muellerconnect` | isoliert, kein internes VLAN |
+| `coder-mc` | `muellerconnect` | isoliert, kein internes VLAN; erreicht nur den Carsten-PC (`10.0.0.20`, VLAN `10.0.0.0/24`) per NAT |
 
 ¹ `hermes` ist kein Coder-Template, sondern der Hermes-Agent als Host-Deployment
 ([`hermes.md`](hermes.md)) — er hängt als einziger Nicht-Template-Container in
 `coder-infra`.
 
 Die Trennung ist hart: `general` und `muellerconnect` hängen **nicht** in
-`coder-infra`. `muellerconnect` bekommt weiterhin weder `ssh-mcp` noch SSH-Keys — nur den
-oCIS-MCP. `general` bekommt `ssh-mcp` mit **genau einem** Ziel, dem Carsten-PC (eigener
-exklusiver Key, siehe [Carsten-PC](#carsten-pc-windows)); alle anderen Hosts bleiben unerreichbar.
+`coder-infra`. Beide bekommen `ssh-mcp` mit **genau einem** Ziel, dem Carsten-PC
+(eigener exklusiver Key, `config-general.toml`, siehe
+[Carsten-PC](#carsten-pc-windows)); alle anderen Hosts — Krefeld, Kleve,
+TrueNAS — bleiben in beiden unerreichbar, ebenso das interne VLAN.
 
 ### Segment Coder ↔ Docker (`10.99.0.0/30`)
 
@@ -191,7 +192,8 @@ bash scripts/bootstrap-hosts.sh
 
 ## Carsten-PC (Windows)
 
-Der Carsten-PC ist der einzige Host, den der General-Workspace per `ssh-mcp` erreicht.
+Der Carsten-PC ist der einzige Host, den die Workspaces `general` und
+`muellerconnect` (Craft inklusive) per `ssh-mcp` erreichen.
 Er hat die IP `10.0.0.20` (User `carst`) im VLAN `10.0.0.0/24`.
 
 - **Netzweg:** Der Container hängt in `coder-gen` bzw. `coder-infra` und erreicht den PC

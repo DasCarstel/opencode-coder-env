@@ -22,6 +22,11 @@ dazukommen (neuer `<name>/mcp`-Endpoint am Gateway, dann hier eintragen).
 - **ocis** (lokal) – Arbeits-Vault `MuellerConnect`
   (`OCIS_MUELLERCONNECT_USER`/`_TOKEN`)
 - **pdf** (lokal) – `npx @sylphx/anymd@8.5.1`
+- **ssh-mcp** (lokal) – **exklusiv der Carsten-PC**: `config-general.toml`
+  enthält nur Profil `carsten-pc` (Windows, 10.0.0.20, Key
+  `/root/.ssh/id_ed25519_mcp_pc` aus OpenBao `secret/data/mcp/ssh-mcp-pc`)
+  - Nur für direkte Befehle/SFTP auf dem PC; die Craft-Apps laufen über das
+    MCP-Gateway (oben), nicht über ssh-mcp
 
 ## OpenBao
 Der Token kommt über die **gemeinsame AppRole `mcp-server`** (Policy erlaubt
@@ -31,6 +36,7 @@ Der Token kommt über die **gemeinsame AppRole `mcp-server`** (Policy erlaubt
 ## Richtlinien
 - Nur der Arbeits-Vault `MuellerConnect` — der private Vault ist hier physisch
   nicht erreichbar (getrenntes Token, Hard-Guardrail)
-- Kein `ssh-mcp`, keine SSH-Keys
+- ssh-mcp nur mit Profil `carsten-pc` — Krefeld/Kleve/TrueNAS sind bewusst
+  nicht definiert
 - Kein internes VLAN (Krefeld/Kleve) — kein Zugriff
 - Keine Secrets, Tokens oder private Keys im Repo

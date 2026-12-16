@@ -41,7 +41,7 @@ ausschließlich in `/etc/opencode.env` (Mode 0600) ab.
 | `secret/data/mcp/opencloud-ocis` | `OCIS_PRIVATE_USER/TOKEN`, `OCIS_MUELLERCONNECT_USER/TOKEN` |
 | `secret/data/mcp/opencode-go` | `OC_GO_DEFAULT1..4` — `default1`–`default3` sind die Go-Accounts der Hestia-Rotation, `default4` ist ein Reserve-Key (kein Go-Abo) |
 | `secret/data/mcp/ssh-mcp` | statischer ed25519-Key → `/root/.ssh/id_ed25519_mcp` |
-| `secret/data/mcp/ssh-mcp-pc` | exklusiver ed25519-Key für den Carsten-PC (Windows) → `/root/.ssh/id_ed25519_mcp_pc` (Profile `general` + `infrastructure`; **nicht** der gemeinsame Key) |
+| `secret/data/mcp/ssh-mcp-pc` | exklusiver ed25519-Key für den Carsten-PC (Windows) → `/root/.ssh/id_ed25519_mcp_pc` (Profile `general` **und** `muellerconnect`/Craft via `config-general.toml`; **nicht** der gemeinsame Key) |
 | `secret/data/mcp/ssh-mcp-laptop` | exklusiver ed25519-Key für den Carsten-Laptop (Linux, via Tailscale) → `/root/.ssh/id_ed25519_mcp_laptop`; Felder: `private_key`, `public_key`, `host` (**Tailscale-IP/MagicDNS — Platzhalter, wird manuell gesetzt**, sobald der Laptop erreichbar ist), `user`, `comment`. Das Profil `carsten-laptop` erscheint nur in `config.toml`/`config-full.toml`, wenn `host` gesetzt ist |
 | `secret/data/mcp/tailscale` | `TS_AUTHKEY` |
 | `secret/data/mcp/unifi` | `password` — lokaler Admin `mcp-svc` am UCG-Ultra (Local Access Only, ohne MFA); wird beim Start als Datei `/root/.config/unifi-mcp/password` (0600) abgelegt und vom `unifi-network-mcp` per `UNIFI_PASSWORD_FILE` gelesen (**nicht** im OpenCode-Service-Env) |
@@ -62,7 +62,9 @@ ausschließlich in `/etc/opencode.env` (Mode 0600) ab.
 > gelesen noch geschrieben — die aktive Konto-Wahl lebt im Repo (siehe unten).
 
 **AppRoles** (Details in [`OPENBAO.md`](../OPENBAO.md)): `mcp-server` für die
-Coder-Workspaces (`secret/data/mcp/*` und `secret/data/uni/*` lesen, `ssh/sign/host-access`),
+Coder-Workspaces (`secret/data/mcp/*` — inklusive `ssh-mcp-pc`, dem exklusiven
+Carsten-PC-Key für `general` und `muellerconnect` — und `secret/data/uni/*`
+lesen, `ssh/sign/host-access`),
 `mcp-general` (Policy `mcp-server-general`) für den General-Workspace — minimal
 berechtigt, liest nur `secret/data/mcp/{github,opencloud-ocis,opencode-go,hermes-opencode-service,ssh-mcp-pc,ssh-mcp-laptop,super-productivity,opengym,picnic,yazio,mcp-gateway}` —
 `mcp-uni` (Policy `mcp-server-uni`, Role-ID `0727dc69-cf01-014c-d3c5-a907499d0e43`)

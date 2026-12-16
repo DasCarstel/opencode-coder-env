@@ -96,8 +96,9 @@ wait_bg() {   # alle Hintergrund-Jobs einsammeln und Ergebnis melden
   BG_PIDS=(); BG_LABELS=()
 }
 
-# ssh-mcp wird nur von infrastructure und general gebraucht.
-case "$PROFILE" in infrastructure|general) WANT_SSH_MCP=1 ;; *) WANT_SSH_MCP=0 ;; esac
+# ssh-mcp wird von infrastructure, general und muellerconnect gebraucht
+# (muellerconnect/Craft: ausschließlich Carsten-PC via config-general.toml).
+case "$PROFILE" in infrastructure|general|muellerconnect) WANT_SSH_MCP=1 ;; *) WANT_SSH_MCP=0 ;; esac
 
 # mcp-grafana wird nur vom infrastructure-Profil gebraucht (Grafana-Space).
 case "$PROFILE" in infrastructure) WANT_GRAFANA_MCP=1 ;; *) WANT_GRAFANA_MCP=0 ;; esac
@@ -1145,8 +1146,10 @@ PYBIND
   echo "  ✓ ssh-mcp Config erstellt"
 fi
 
-# ── ssh-mcp (nur general): Zugang zum Carsten-PC (Windows) ──────────────────
-if [ "$PROFILE" = "general" ]; then
+# ── ssh-mcp (general + muellerconnect): Zugang zum Carsten-PC (Windows) ─────
+# Beide Profile teilen sich config-general.toml — sie enthält ausschließlich
+# den Carsten-PC (harte Grenze: keine Krefeld-/Kleve-/TrueNAS-Profile).
+if [ "$PROFILE" = "general" ] || [ "$PROFILE" = "muellerconnect" ]; then
   echo ""
   echo "=== ssh-mcp (Carsten-PC) ==="
   mkdir -p /root/.ssh && chmod 700 /root/.ssh
@@ -1179,9 +1182,9 @@ defaultProfile = "carsten-pc"
 approvalMode = "auto"
 transferRoot = "/root/.ssh-mcp-transfers"
 
-# Nur der Carsten-PC (Windows) – für den general-Space.
-# Kein prod-/kleve-Binding: Krefeld- und Kleve-Hosts sind hier bewusst nicht
-# definiert (harte Grenze, analog zu config-cleve.toml).
+# Nur der Carsten-PC (Windows) – für den general- und muellerconnect-Space
+# (Craft inklusive). Kein prod-/kleve-Binding: Krefeld- und Kleve-Hosts sind
+# hier bewusst nicht definiert (harte Grenze, analog zu config-cleve.toml).
 [policy.roleBindings.admin]
 pc = ["read-only", "safe", "destructive", "privileged"]
 

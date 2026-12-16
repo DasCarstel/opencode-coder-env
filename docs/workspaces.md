@@ -11,7 +11,7 @@ Verzeichnis, eine eigene Konfigurationsdatei und damit eine eigene MCP-/Skill-Si
 | 4 | `infrastructure/cleve` | `workspaces/infrastructure/cleve/opencode.json` | Zweite Site Kleve (eigener Proxmox, TrueNAS, Docker-Host) | Kleve-Subnetz `192.168.178.x` (Tailscale-Tunnel/Subnet-Route) | `ssh-mcp` (**config-cleve**), `homeassistant-kleve` | `shared`, `cleve` |
 | 5 | `infrastructure/grafana` | `workspaces/infrastructure/grafana/opencode.json` | Grafana-Betrieb (Dashboards, Alerting, Datasources) auf dem Docker-Host | internes VLAN, SSH-Key | `grafana` (offizieller `mcp-grafana`), `ocis`, `ssh-mcp` (config-full) | `shared`, `server/docker-host-location`, `obsidian`, `grafana` (vendored: `grafana-oss`, `dashboarding`, `alerting-irm`) |
 | 6 | `general` | `workspaces/general/workspace-global.json` | Allgemeine Aufgaben ohne Site-Bindung | **kein internes VLAN**; nur Carsten-PC (`10.0.0.20`) per NAT erreichbar, eigener Key | `ocis`, `pdf`, `ssh-mcp` (**config-general**, nur Carsten-PC) | `shared`, `general`, `obsidian` |
-| 7 | `minijob` | `workspaces/minijob/workspace-global.json` | MuellerConnect-Space (externer Kunde) | öffentlich, **kein internes VLAN**, kein SSH-Key | `ocis`, `pdf` (+ `filmcraft`, `filmcraft-headless` im Herdr-Space Craft) | `shared`, `minijob` |
+| 7 | `minijob` | `workspaces/minijob/workspace-global.json` | MuellerConnect-Space (externer Kunde) | öffentlich, **kein internes VLAN**; ssh-mcp **nur** Carsten-PC (`10.0.0.20`, exklusiver Key) | `ocis`, `pdf`, `ssh-mcp` (**config-general**, nur Carsten-PC) (+ `filmcraft`, `filmcraft-headless` im Herdr-Space Craft) | `shared`, `minijob` (inkl. `carsten-pc`), `server` |
 | 8 | `uni` | `workspaces/uni/workspace-global.json` | FernUni Data Engineering (Moodle-Sync, DinD-Stack) | öffentlich (FernUni-Zugänge), Docker-in-Docker | `ocis` (FernUni-Space), `pdf` | `shared`, `uni` (`fernuni-stack`, `fernuni-sync`) |
 
 Die fünf Workspaces 1–5 liegen unter `workspaces/infrastructure/<space>/` und bringen
@@ -106,8 +106,10 @@ Teil der `mcp-server-general`-Policy. Weitere Craft-Apps können später als
 zusätzliche Gateway-Endpoints ergänzt werden.
 
 ### 7. minijob (MuellerConnect)
-Der Workspace des externen Kunden-Spaces. Vollständig abgeschnitten: kein SSH-Zugang
-(anders als General, das den Carsten-PC erreicht), kein internes Netz. Zusätzlich zum privaten oCIS-Zugriff hat er den **MuellerConnect-
+Der Workspace des externen Kunden-Spaces. Kein internes Netz, und `ssh-mcp` mit
+**genau einem Ziel**: dem Carsten-PC (`10.0.0.20`, Profil `carsten-pc`,
+`config-general.toml`, exklusiver PC-Key) — derselbe Stand wie im General-
+Workspace, aber ohne die Krefeld-/Kleve-Hosts. Zusätzlich zum privaten oCIS-Zugriff hat er den **MuellerConnect-
 Service-Account**; siehe [oCIS-Guardrail](mcp-skills.md#ocis-guardrail). Skills kommen
 aus `shared` + `minijob`.
 
@@ -117,9 +119,9 @@ nutzt dasselbe **MCP-Gateway auf dem Carsten-PC** wie der General-Craft-Space:
 `filmcraft` (Live-Bridge) und `filmcraft-headless` (immer nutzbar), Bearer
 `MCP_GATEWAY_TOKEN`. Anders als General liest er den Token über die
 **gemeinsame AppRole `mcp-server`** — keine eigene Policy nötig. `ocis`
-(Arbeits-Vault MuellerConnect) und `pdf` werden aus `workspace-global.json`
-geerbt; die Isolation (kein `ssh-mcp`, kein internes VLAN, nur Arbeits-Vault)
-bleibt unverändert.
+(Arbeits-Vault MuellerConnect), `pdf` und `ssh-mcp` (nur Carsten-PC) werden aus
+`workspace-global.json` geerbt; die Isolation (kein internes VLAN, keine
+Krefeld-/Kleve-Hosts, nur Arbeits-Vault) bleibt unverändert.
 
 ## Globale Basiskonfiguration
 
@@ -170,7 +172,7 @@ aus der jeweiligen Config referenziert. Die Gruppen:
 | `skills/homeassistant/` | `home-assistant`, `google-home-exposure` | homeassistant |
 | `skills/general/` | `carsten-pc` | general |
 | `skills/obsidian/` | `obsidian` | server-management, homeassistant, svelte, grafana, general |
-| `skills/minijob/` | `obsidian` | minijob |
+| `skills/minijob/` | `obsidian`, `carsten-pc` | minijob (general hat einen eigenen `carsten-pc`-Skill) |
 | `skills/grafana/` | `grafana-oss`, `dashboarding`, `alerting-irm` (vendored aus `grafana/skills`, Apache-2.0) | grafana |
 
 Die `docker-host*`-Skills sind **generisch** und liegen deshalb in `shared`, nicht im

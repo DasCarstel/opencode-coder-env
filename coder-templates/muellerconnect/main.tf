@@ -1,7 +1,8 @@
 # Coder Template: muellerconnect (MuellerConnect Mini-Job)
 #
-# Isolierter Workspace: NUR der oCIS-MCP (Arbeits-Vault MuellerConnect).
-# Kein ssh-mcp, keine SSH-Keys, kein Zugriff auf das interne VLAN.
+# Workspace: oCIS-MCP (Arbeits-Vault MuellerConnect), PDF-MCP und ssh-mcp mit
+# ausschließlich dem Carsten-PC (config-general.toml, exklusiver PC-Key
+# secret/data/mcp/ssh-mcp-pc). Kein Zugriff auf das interne VLAN (Krefeld/Kleve).
 # Netzwerk: coder-mc (dediziert, kein coder-infra).
 #
 # Das komplette Setup liegt in coder-templates/shared/startup.sh (Profil: muellerconnect).

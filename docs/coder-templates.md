@@ -497,7 +497,7 @@ abzuarbeiten — sie hängen nicht voneinander ab und brauchen nur Netz:
 
 | Job | Inhalt | Log |
 |-----|--------|-----|
-| `npm_chain` | OpenCode-CLI (npm-latest), `ssh-mcp` (Pin; `infrastructure`/`general`), DCP (Pin) | `/tmp/bg-npm.log` |
+| `npm_chain` | OpenCode-CLI (npm-latest), `ssh-mcp` (Pin; `infrastructure`/`general`/`muellerconnect`), DCP (Pin) | `/tmp/bg-npm.log` |
 | `install_uv` | uv/uvx (für uvx-basierte MCP-Server) | `/tmp/bg-uv.log` |
 | `install_ocis_mcp` | `ocis-mcp-server` (Pin, Go-Binary) | `/tmp/bg-ocis-mcp.log` |
 | `install_mcp_grafana` | `mcp-grafana` (Pin, Go-Binary; nur `infrastructure`) | `/tmp/bg-mcp-grafana.log` |
@@ -532,16 +532,20 @@ Startantworten der Herdr-Agenten stehen je Workspace in
      → Passwort für den OpenCode-Server
    Der OpenBao-Token selbst wird nicht weitergereicht.
 4. **Git-Credentials** — `scripts/setup-git-credentials.sh` (GitHub-PAT aus OpenBao).
-5. **SSH + ssh-mcp** *(`infrastructure`; `general` nur ssh-mcp mit PC-Config)* — ed25519-Key erzeugen, per
+5. **SSH + ssh-mcp** *(`infrastructure`; `general`/`muellerconnect` nur ssh-mcp mit PC-Config)* — ed25519-Key erzeugen, per
    `ssh/sign/host-access` (24 h) signieren, `~/.ssh/config` schreiben; statischen
    ssh-mcp-Key aus OpenBao installieren; `config.toml`,
    `config-full.toml` (Krefeld+Kleve+Carsten-PC)
    und `config-cleve.toml` (nur Kleve) unter `/root/.config/ssh-mcp/` erzeugen.
    `uvx` und `ssh-mcp` kommen aus dem Image (Bake); nur bei Versions-Drift lädt
    der Hintergrund-Job `install_uv`/`npm_chain` nach (Stempel-Datei, idempotent).
-   Für `general` läuft ein eigener Abschnitt: den exklusiven
+   Für `general` und `muellerconnect` läuft ein eigener Abschnitt: den exklusiven
    PC-Key `secret/data/mcp/ssh-mcp-pc` nach `/root/.ssh/id_ed25519_mcp_pc` schreiben und
-   ausschließlich `config-general.toml` (Profil `carsten-pc`) erzeugen.
+   ausschließlich `config-general.toml` (Profil `carsten-pc`) erzeugen. In
+   `muellerconnect` holt dieser Abschnitt den PC-Key direkt per curl aus OpenBao
+   (kein `read_secret`), weil `muellerconnect` die mcp-Secrets sonst gar nicht
+   lädt; `ssh-mcp` selbst wird dort nicht gebacken, sondern zur Laufzeit von
+   `WANT_SSH_MCP` installiert.
 6. **Tailscale** *(nur `infrastructure`)* — läuft als **nicht getrackter**
    Hintergrund-Job: `tailscaled` starten (auf den Socket warten statt `sleep 3`),
    `tailscale up` mit Auth-Key, `--accept-routes`, `--ssh=false`, Timeout
@@ -629,14 +633,16 @@ Startantworten der Herdr-Agenten stehen je Workspace in
 | Aspekt | `infrastructure` | `general` | `muellerconnect` |
 |--------|------------------|-----------|------------------|
 | Netz | `coder-infra` | `coder-gen` | `coder-mc` |
-| SSH/ssh-mcp | ✅ | ✅ (nur Carsten-PC) | ❌ |
+| SSH/ssh-mcp | ✅ | ✅ (nur Carsten-PC) | ✅ (nur Carsten-PC, `config-general.toml`) |
 | Tailscale | ✅ | ❌ | ❌ |
 | oCIS-Vault | privat | privat | Arbeit (MuellerConnect) |
-| Extra-Secrets | HA, authentik, grafana, opencloud, tailscale | `ssh-mcp-pc` | — |
+| Extra-Secrets | HA, authentik, grafana, opencloud, tailscale | `ssh-mcp-pc` | `ssh-mcp-pc` |
 | Herdr-Workspaces | HA, Server Mgmt, Svelte, Cleve, Grafana | General | MuellerConnect |
 
-`muellerconnect` ist vollständig abgeschnitten: kein `ssh-mcp`, keine SSH-Keys, kein
-internes VLAN. `general` ist ebenfalls abgeschnitten, mit einer Ausnahme: Es hat `ssh-mcp`
+`muellerconnect` ist ohne internes VLAN: keine SSH-Keys für Krefeld-/Kleve-Hosts,
+kein Tailscale. Sein `ssh-mcp` ist per `config-general.toml` auf **genau ein Ziel**
+beschränkt — den Carsten-PC (exklusiver PC-Key, kein Zugriff auf Krefeld/Kleve).
+`general` ist ebenfalls abgeschnitten, mit derselben Ausnahme: Es hat `ssh-mcp`
 mit **nur** dem Carsten-PC (`config-general.toml`, exklusiver Key). Kein internes VLAN.
 
 ## `derive-agents.py`
@@ -676,8 +682,11 @@ installiert beim Start normalerweise **nichts** mehr nach:
 
 Die Stempel-Dateien in `/root/.local/bin` sind genau die, die `startup.sh`
 prüft — ohne sie würde trotz Bake erneut installiert. `muellerconnect` und
-`datascience` backen **kein** `ssh-mcp` (ihr Profil braucht es nicht);
-`datascience` bringt zusätzlich Docker CE und Python 3.12/JupyterLab mit.
+`datascience` backen **kein** `ssh-mcp`: `datascience` braucht es nicht,
+`muellerconnect` installiert es stattdessen **zur Laufzeit** über
+`WANT_SSH_MCP=1` in `shared/startup.sh` (Carsten-PC via `config-general.toml`)
+— bewusst, um die Image-Größe klein zu halten. `datascience` bringt
+zusätzlich Docker CE und Python 3.12/JupyterLab mit.
 
 ⚠️ **Reihenfolge-Regel:** `ARG CACHE_DATE` (von `main.tf` auf `timestamp()`
 gesetzt) steht in **jedem** `Dockerfile` **hinter** allen Install-Layern. Stünde

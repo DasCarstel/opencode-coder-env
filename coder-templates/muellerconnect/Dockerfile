@@ -12,7 +12,9 @@ FROM buildpack-deps:22.04-curl
 # jedem Apply/Neustart genau diese Layers wieder aufreißen – main.tf setzt ihn
 # auf timestamp(), also bei jedem Workspace-Start.
 #
-# Profil muellerconnect braucht kein ssh-mcp – daher hier bewusst nicht gebacken.
+# ssh-mcp wird beim muellerconnect-Profil zur Laufzeit installiert
+# (WANT_SSH_MCP=1 in shared/startup.sh; Carsten-PC via config-general.toml) –
+# hier bewusst nicht gebacken, um die Image-Größe klein zu halten.
 # Die ARG-Defaults müssen mit coder-templates/versions.env übereinstimmen.
 # Maßgeblich bleibt trotzdem shared/startup.sh: es prüft die Stempel-Dateien in
 # /root/.local/bin und installiert bei Abweichung zur Laufzeit nach (z. B.

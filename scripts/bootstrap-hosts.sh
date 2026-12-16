@@ -192,6 +192,25 @@ else:
                                  data=body, method="PUT", headers=hdrs)
     urllib.request.urlopen(req, timeout=15).read()
     print("  ✓ Policy additiv um mcp-gateway erweitert")
+
+# Nachtrag ssh-mcp-pc (Carsten-PC-Key für general + muellerconnect/Craft).
+# Additiv wie oben – Live-Stand neu holen, damit keine bestehende Regel
+# durch den PUT verloren geht.
+req = urllib.request.Request(addr + "/v1/sys/policies/acl/mcp-server",
+                             headers=hdrs, method="GET")
+policy = json.load(urllib.request.urlopen(req, timeout=15)).get("data", {}).get("policy", "")
+if "secret/data/mcp/ssh-mcp-pc" in policy and \
+   "secret/metadata/mcp/ssh-mcp-pc" in policy:
+    print("  ✓ Policy enthält ssh-mcp-pc bereits")
+else:
+    zusatz = ('path "secret/data/mcp/ssh-mcp-pc" { capabilities = ["read", "list"] }\n'
+              'path "secret/metadata/mcp/ssh-mcp-pc" { capabilities = ["read", "list"] }\n')
+    policy = policy.rstrip("\n") + "\n" + zusatz
+    body = json.dumps({"policy": policy}).encode()
+    req = urllib.request.Request(addr + "/v1/sys/policies/acl/mcp-server",
+                                 data=body, method="PUT", headers=hdrs)
+    urllib.request.urlopen(req, timeout=15).read()
+    print("  ✓ Policy additiv um ssh-mcp-pc erweitert")
 PY
 fi
 

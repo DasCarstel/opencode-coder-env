@@ -59,7 +59,7 @@ aktiv, ab `compress.maxContextLimit` verstärkt; zusätzlich räumen die Strateg
 | `authentik` | local (via `uvx`) | Community-MCP `nikitatsym/authentik-mcp` | `AUTHENTIK_URL`, `AUTHENTIK_TOKEN` | server-management, svelte |
 | `svelte` | remote | `https://mcp.svelte.dev/mcp` | – | svelte |
 | `pdf` | local | `npx -y @sylphx/anymd@8.5.1` | – | general, minijob |
-| `ssh-mcp` | local (stdio) | `ssh-mcp` v2.18.0, eigener Container-Pfad | statischer ed25519-Key aus OpenBao | server-management, homeassistant, svelte (**config-full**), cleve (**config-cleve**), general (**config-general**, nur Carsten-PC) |
+| `ssh-mcp` | local (stdio) | `ssh-mcp` v2.18.0, eigener Container-Pfad | statischer ed25519-Key aus OpenBao | server-management, homeassistant, svelte (**config-full**), cleve (**config-cleve**), general + minijob (**config-general**, nur Carsten-PC) |
 | `super-productivity` | remote | `https://mcp-superproductivity.mueller-nas.de/mcp` — `ghcr.io/samuelb/superproductivity-sync-mcp:0.2.0` auf CT 100 (liest/schreibt die WebDAV-Sync-Datei) | `Authorization: Bearer {env:SP_MCP_TOKEN}` (OpenBao `secret/data/mcp/super-productivity`) | Hermes (manuell in `config.yaml`) |
 | `notion` | remote | `https://mcp.notion.com/mcp` — Notions gehosteter MCP (65 Tools) | OAuth (kein OpenBao-Secret) | Hermes (manuell in `config.yaml`) |
 | `spotify` | local (stdio) | `marcelmarais/spotify-mcp-server`, gebaut aus gepinntem Commit im Hermes-Dockerfile (`/opt/spotify-mcp/build/index.js`, Node 26.12.1 unter `/opt/node`) | Client-ID/Secret in OpenBao `secret/data/mcp/spotify` → gerendert nach `/opt/data/spotify/spotify-config.json` (`hestia/scripts/spotify_config.py`); OAuth-Refresh-Token hält der Server (der Server liest bewusst keine Env-Vars) | Hermes (manuell in `config.yaml`) |
@@ -204,16 +204,20 @@ Ablauf:
 1. Key aus OpenBao `secret/data/mcp/ssh-mcp` nach `/root/.ssh/id_ed25519_mcp`
    (statischer ed25519-Key; derselbe Key steht in `authorized_keys` der Zielhosts).
    Zusätzlich holt das Skript den **exklusiven** PC-Key `secret/data/mcp/ssh-mcp-pc`
-   nach `/root/.ssh/id_ed25519_mcp_pc` (Profile `infrastructure` und `general`).
+   nach `/root/.ssh/id_ed25519_mcp_pc` (Profile `infrastructure`, `general` und
+   `muellerconnect`).
 2. `uvx` installieren (für den authentik-MCP) und **`ssh-mcp` per npm**,
    gepinnt über `SSH_MCP_VERSION` aus `coder-templates/versions.env`
    (aktuell **2.18.0**), mit Stempel-Datei, damit ein bereits passender Stand
    nicht erneut installiert wird.
 3. TOML-Dateien unter `/root/.config/ssh-mcp/` schreiben (Infrastructure: drei Dateien,
-   General: `config-general.toml`), Verzeichnis `chmod 700`, Dateien `chmod 600`.
-   Für das Profil `general` läuft ein **eigener zweiter Abschnitt** im Skript: er
-   installiert `ssh-mcp` und schreibt ausschließlich `config-general.toml` mit dem
-   Profil `carsten-pc`. `config-cleve.toml` bleibt unverändert.
+   General + MuellerConnect: `config-general.toml`), Verzeichnis `chmod 700`, Dateien
+   `chmod 600`.
+   Für die Profile `general` und `muellerconnect` läuft ein **eigener zweiter
+   Abschnitt** im Skript: er installiert `ssh-mcp` und schreibt ausschließlich
+   `config-general.toml` mit dem Profil `carsten-pc` (beide Workspaces teilen sich
+   diese Datei — sie enthält nur den Carsten-PC). `config-cleve.toml` bleibt
+   unverändert.
 4. `/root/.ssh-mcp-transfers` anlegen (`chmod 700`) als `transferRoot` für SFTP.
 
 Fehlt der Key in OpenBao, warnt das Skript und fährt ohne weiter — der Container startet
@@ -226,7 +230,7 @@ trotzdem, nur SSH-Zugriffe scheitern dann.
 | `config.toml` | `docker-host` | `prod`, `kleve`, `pc`, `laptop` | Krefeld- + Kleve-Profile + `carsten-pc` (+ `carsten-laptop`, nur wenn `host` im Secret gesetzt) |
 | `config-full.toml` | `docker-host` | `prod`, `kleve`, `pc`, `laptop` | identisch zu `config.toml` |
 | `config-cleve.toml` | `cleve-docker` | nur `kleve` | **ausschließlich** Kleve-Profile |
-| `config-general.toml` | `carsten-pc` | nur `pc` | **ausschließlich** das Profil `carsten-pc` |
+| `config-general.toml` | `carsten-pc` | nur `pc` | **ausschließlich** das Profil `carsten-pc` (General **und** MuellerConnect/Craft) |
 
 `config.toml` und `config-full.toml` sind aktuell inhaltlich gleich: `config.toml` ist
 die Basisdatei, `config-full.toml` der explizite Name, den die Workspaces
@@ -455,7 +459,10 @@ Inhalt der Gruppen:
   `super-productivity` (→ Remote-MCP, Tasks lesen/anlegen)
 - `skills/homeassistant/` — `home-assistant`, `google-home-exposure`
 - `skills/obsidian/` — `obsidian` (Vault-Zugriff)
-- `skills/minijob/` — `obsidian` (Vault-Zugriff mit MuellerConnect-Zugang)
+- `skills/minijob/` — `obsidian` (Vault-Zugriff mit MuellerConnect-Zugang),
+  `carsten-pc` (→ ssh-mcp Carsten-PC, Profil `carsten-pc` — nur im
+  MuellerConnect-Space; der General-Space hat seinen eigenen `carsten-pc`-Skill
+  in `skills/general/`)
 - `skills/grafana/` — `grafana-oss`, `dashboarding`, `alerting-irm`
   (vendored aus `grafana/skills`, Apache-2.0 — Quelle/Update-Prozedur:
   `skills/grafana/README.md`)

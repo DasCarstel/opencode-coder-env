@@ -29,6 +29,13 @@
           "-y",
           "@sylphx/anymd@8.5.1"
         ]
+      },
+      "ssh-mcp": {
+        "type": "local",
+        "command": [
+          "ssh-mcp",
+          "--config=/root/.config/ssh-mcp/config-general.toml"
+        ]
       }
     }
   }
