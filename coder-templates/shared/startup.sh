@@ -558,6 +558,9 @@ case "$PROFILE" in
   muellerconnect)
     read_secret "secret/data/mcp/opencloud-ocis" "obsidian_muellerconnect_user"  "OCIS_MUELLERCONNECT_USER"
     read_secret "secret/data/mcp/opencloud-ocis" "obsidian_muellerconnect_token" "OCIS_MUELLERCONNECT_TOKEN"
+    # MCP-Gateway (Carsten-PC; Herdr-Space Craft: filmcraft/filmcraft-headless,
+    # Remote-HTTP, Bearer) – lesbar über die gemeinsame AppRole mcp-server.
+    read_secret "secret/data/mcp/mcp-gateway" "token" "MCP_GATEWAY_TOKEN"
     ;;
   datascience)
     # FernUni-Account: eigener oCIS-Space des Studenten (oCIS-MCP + fernuni-sync).
@@ -2043,6 +2046,11 @@ case "$PROFILE" in
       opencode service set env OCIS_MUELLERCONNECT_TOKEN "$OCIS_MUELLERCONNECT_TOKEN" >/dev/null 2>&1 || true
       echo "  ✓ oCIS MuellerConnect-Token im OpenCode-Service gesetzt"
     fi
+    # MCP-Gateway-Token (Herdr-Space Craft auf dem Carsten-PC)
+    if [ -n "${MCP_GATEWAY_TOKEN:-}" ]; then
+      opencode service set env MCP_GATEWAY_TOKEN "$MCP_GATEWAY_TOKEN" >/dev/null 2>&1 || true
+      echo "  ✓ MCP-Gateway-Token im OpenCode-Service gesetzt"
+    fi
     opencode service unset env OCIS_PRIVATE_USER  >/dev/null 2>&1 || true
     opencode service unset env OCIS_PRIVATE_TOKEN >/dev/null 2>&1 || true
     ;;
@@ -2143,7 +2151,7 @@ if [ -x "$HERDR_BIN" ]; then
       ;;
     muellerconnect)
       WS_BASE="$REPO_DIR/workspaces/minijob"
-      WS_LIST=("MuellerConnect:.:opencode-mc")
+      WS_LIST=("MuellerConnect:.:opencode-mc" "Craft:craft:opencode-mc-craft")
       ;;
     datascience)
       WS_BASE="$REPO_DIR/workspaces/uni"

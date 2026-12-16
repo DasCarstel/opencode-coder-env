@@ -583,8 +583,8 @@ Startantworten der Herdr-Agenten stehen je Workspace in
     | Profil | Workspaces (Label → Verzeichnis) |
     |--------|----------------------------------|
     | `infrastructure` | Home Assistant, Server Management, Svelte, Cleve, Grafana |
-    | `general` | General |
-    | `muellerconnect` | MuellerConnect |
+    | `general` | General, Health, Craft, Tabletten (neben dem Profilordner) |
+    | `muellerconnect` | MuellerConnect, Craft |
     | `datascience` | Data Science |
 
     Die Workspaces sind voneinander unabhängig und laufen deshalb **parallel**

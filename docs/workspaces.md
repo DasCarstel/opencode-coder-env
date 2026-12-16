@@ -11,7 +11,7 @@ Verzeichnis, eine eigene Konfigurationsdatei und damit eine eigene MCP-/Skill-Si
 | 4 | `infrastructure/cleve` | `workspaces/infrastructure/cleve/opencode.json` | Zweite Site Kleve (eigener Proxmox, TrueNAS, Docker-Host) | Kleve-Subnetz `192.168.178.x` (Tailscale-Tunnel/Subnet-Route) | `ssh-mcp` (**config-cleve**), `homeassistant-kleve` | `shared`, `cleve` |
 | 5 | `infrastructure/grafana` | `workspaces/infrastructure/grafana/opencode.json` | Grafana-Betrieb (Dashboards, Alerting, Datasources) auf dem Docker-Host | internes VLAN, SSH-Key | `grafana` (offizieller `mcp-grafana`), `ocis`, `ssh-mcp` (config-full) | `shared`, `server/docker-host-location`, `obsidian`, `grafana` (vendored: `grafana-oss`, `dashboarding`, `alerting-irm`) |
 | 6 | `general` | `workspaces/general/workspace-global.json` | Allgemeine Aufgaben ohne Site-Bindung | **kein internes VLAN**; nur Carsten-PC (`10.0.0.20`) per NAT erreichbar, eigener Key | `ocis`, `pdf`, `ssh-mcp` (**config-general**, nur Carsten-PC) | `shared`, `general`, `obsidian` |
-| 7 | `minijob` | `workspaces/minijob/workspace-global.json` | MuellerConnect-Space (externer Kunde) | öffentlich, **kein internes VLAN**, kein SSH-Key | `ocis`, `pdf` | `shared`, `minijob` |
+| 7 | `minijob` | `workspaces/minijob/workspace-global.json` | MuellerConnect-Space (externer Kunde) | öffentlich, **kein internes VLAN**, kein SSH-Key | `ocis`, `pdf` (+ `filmcraft`, `filmcraft-headless` im Herdr-Space Craft) | `shared`, `minijob` |
 | 8 | `uni` | `workspaces/uni/workspace-global.json` | FernUni Data Engineering (Moodle-Sync, DinD-Stack) | öffentlich (FernUni-Zugänge), Docker-in-Docker | `ocis` (FernUni-Space), `pdf` | `shared`, `uni` (`fernuni-stack`, `fernuni-sync`) |
 
 Die fünf Workspaces 1–5 liegen unter `workspaces/infrastructure/<space>/` und bringen
@@ -111,6 +111,16 @@ Der Workspace des externen Kunden-Spaces. Vollständig abgeschnitten: kein SSH-Z
 Service-Account**; siehe [oCIS-Guardrail](mcp-skills.md#ocis-guardrail). Skills kommen
 aus `shared` + `minijob`.
 
+Ebenfalls im MuellerConnect-Profil: der Herdr-Space **„Craft"**
+(`workspaces/minijob/craft/`, Agent `opencode-mc-craft`, Netz `coder-mc`). Er
+nutzt dasselbe **MCP-Gateway auf dem Carsten-PC** wie der General-Craft-Space:
+`filmcraft` (Live-Bridge) und `filmcraft-headless` (immer nutzbar), Bearer
+`MCP_GATEWAY_TOKEN`. Anders als General liest er den Token über die
+**gemeinsame AppRole `mcp-server`** — keine eigene Policy nötig. `ocis`
+(Arbeits-Vault MuellerConnect) und `pdf` werden aus `workspace-global.json`
+geerbt; die Isolation (kein `ssh-mcp`, kein internes VLAN, nur Arbeits-Vault)
+bleibt unverändert.
+
 ## Globale Basiskonfiguration
 
 `coder-templates/infrastructure/config/global-opencode.json` ist die Basis, die alle
@@ -184,5 +194,5 @@ Workspace.
   (klickbare Optionen), **nie** als Freitext — festgelegt im Root-`AGENTS.md`.
 - Workspace-`AGENTS.md`: Server Management, Home Assistant, Svelte, Cleve, Grafana,
   General, minijob (die letzten beiden seit 2026-10-13) — plus der Herdr-Space
-  Health (`workspaces/general/health/AGENTS.md`) und der Herdr-Space Craft
-  (`workspaces/general/craft/AGENTS.md`).
+  Health (`workspaces/general/health/AGENTS.md`) und die Herdr-Spaces Craft
+  (`workspaces/general/craft/AGENTS.md`, `workspaces/minijob/craft/AGENTS.md`).
