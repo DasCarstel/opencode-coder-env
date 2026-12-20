@@ -1,23 +1,10 @@
 {
   "enabled": true,
-  // 2026-12-20: Primary = glm-5.3-flash. Der Live-Katalog fuehrt weder
-  // "beam-contributor" noch "beam-free" — catalog.usable() lehnt das
-  // -contributor-Suffix ab, beam-free ist aus dem Katalog gefallen. GLM ist
-  // gueltig und wird von der Voice-Route hermes-voice bereits erfolgreich
-  // genutzt (gueltige Alternativen im Katalog: deepseek-v4.1-flash,
-  // longcat-2.5 — kein longcat-2.5-preview-free mehr).
-  // Historie 2026-11-03: beam-free war nach Speed-Scan (865 ms TTFT vs.
-  // 1422 ms GLM) Primary geworden, ist aber nicht mehr nutzbar.
   "primary": {
     "provider": "opencode-go",
-    "model": "glm-5.3-flash"
+    "model": "deepseek-v4.1-flash"
   },
-  "fallback": [
-    {
-      "provider": "opencode-go",
-      "model": "deepseek-v4.1-flash"
-    }
-  ],
+  "fallback": [],
   "pool": {
     "followActive": true,
     "onlyActiveWhenExpiring": false
@@ -39,13 +26,9 @@
       "enabled": true,
       "primary": {
         "provider": "opencode-go",
-        "model": "glm-5.3-flash"
+        "model": "deepseek-v4.1-flash"
       },
       "fallback": [
-        {
-          "provider": "opencode-go",
-          "model": "deepseek-v4.1-flash"
-        },
         {
           "provider": "opencode-go",
           "model": "longcat-2.5"
@@ -55,9 +38,6 @@
         "followActive": true,
         "onlyActiveWhenExpiring": false
       },
-      // 2026-11-10: Hermes-Default 16 Turns riss laufende Facharbeiter-Turns ab
-      // (Log 15:57/16:12 "Reached maximum iterations (16)"), Open WebUI bekam
-      // keine Antwort. Profilblock wird von apply-hermes.sh je Profil gemerged.
       "agent": {
         "max_turns": 40
       }
@@ -67,51 +47,14 @@
     "reasoning_effort": "low",
     "api_max_retries": 2,
     "auto_recovery_cycles": 0,
-    // 2026-12-20: null → 40. null liess Hermes auf den Default (16 Turns)
-    // fallen; der riss laufende Facharbeiter-Turns ab (vgl. kleve-Kommentar
-    // 2026-11-10). 40 ist laut hermes.py _validate_agent gueltig (int >= 1).
     "max_turns": 40
   },
   "providers": {
     "opencode-go": {
-      // 2026-10-21: 25/20 -> 15/8. Bei einem Stream-Stall kostete der 20-s-
-      // Threshold plus 4 s Backoff bis zu 33 s pro Turn (Log 14:27).
-      // 2026-10-23: stale 8 -> 12, agent.api_max_retries 1 -> 2. Bei 8 s + 1
-      // Versuch endete ein gestallter Voice-Turn nach 10-15 s mit Stub statt
-      // Antwort (errors.log 17:00:28).
       "request_timeout_seconds": 60,
       "stale_timeout_seconds": 30
     }
   },
-  // WICHTIG: Die Liste muss ALLE MCP-Server fuer den api_server enthalten
-  // (HA-Assist UND Open WebUI) — fehlt einer, entfernt ein Apply ihn aus dem
-  // Assist. Eine fruehere Fassung stand hier auf nur "mcp-homeassistant" --
-  // ein Apply haette Notion/oCIS/Super-Productivity/Spotify aus dem Assist
-  // entfernt.
-  //
-  // 2026-10-25: "memory" ergaenzt. Vorher war auf dem api_server
-  // ausschliesslich MCP aktiv — kein memory-Tool, also wurden MEMORY.md und
-  // USER.md nie fortgeschrieben und der Agent konnte sich nichts dauerhaft
-  // merken.
-  //
-  // "skills" ist aktiv (Stand 2026-12-14). Der frueher hier stehende Kommentar
-  // behauptete das Gegenteil ("bewusst NICHT aktiviert", +1901 Tokens) — die
-  // Liste wurde spaeter geaendert, der Kommentar nicht. Gemessene Kosten laut
-  // `hermes prompt-size --platform api_server`: Skills-Index 2.228 B/Turn.
-  // Wenn das stoert, nicht abschalten, sondern das Plugin `skill-retrieval`
-  // (BM25-Retrieval statt Vollindex) einsetzen.
-  //
-  // 2026-12-14: "web" und "delegation" ergaenzt. Beide fehlten auf dem
-  // api_server-Pfad (HA-Chat), obwohl sie CLI-seitig aktiv sind:
-  //   - ohne "web" konnte Hermes dort NICHT recherchieren und wich deshalb auf
-  //     den OpenCode-Umweg (oc-dispatch.py) aus — die Hauptfehlerquelle.
-  //   - ohne "delegation" war delegate_task dort nicht verfuegbar, parallele
-  //     Subagenten also unmoeglich.
-  // "web" = web_search + web_extract (~1.9 KB Schema), keyless-faehig, es wird
-  // KEIN API-Key benoetigt. "delegation" laeuft immer im Hintergrund.
-  //
-  // ACHTUNG: Diese Liste wird beim Apply 1:1 ERSETZT (nicht gemerged).
-  // Nichts entfernen, was aktiv bleiben soll.
   "platform_toolsets": {
     "api_server": [
       "mcp-super-productivity",
@@ -135,30 +78,14 @@
       "delegation"
     ]
   },
-  // Voice-Route "hermes-voice" (opencode-go/glm-5.3-flash) wird hier in der
-  // NATIVEN Form {"provider", "model"} gepflegt — genau so erwartet sie der
-  // Hermes api_server. aehnelt bewusst nicht {"model": "provider/model"}.
-  //
-  // MODELLREGEL (2026-10-21, Messung bei 4,7k Kontext, identischer Prompt):
-  //   glm-5.3-flash            2,4 s/Call   <- fuer Voice und Agent bevorzugen
-  //   deepseek-v4.1-flash-free 8,6 s/Call
-  //   longcat-2.5                (nicht gemessen, gleiche Free-Klasse)
-  // Gratismodelle nicht fuer Voice/Assist einsetzen: 3,5x langsamer pro Call,
-  // hohe Varianz bis 23 s. Nur als letzter Fallback.
-  // (2026-12-20: beam-free / longcat-2.5-preview-free sind nicht mehr im
-  // Live-Katalog — die Zeilen oben nur noch als historische Referenz.)
   "platforms": {
     "api_server": {
       "extra": {
-        // tool_progress_events=false: der SSE-/API-Turn soll keine
-        // tool.progress-Events streamen (gemessen 2026-12-14: 46 Events
-        // pro Turn, blockierte das saubere Stream-Ende). Deep-Merged via
-        // apply-hermes.sh (Sektion "platforms", adv-merge.py).
         "tool_progress_events": false,
         "model_routes": {
           "hermes-voice": {
             "provider": "opencode-go",
-            "model": "glm-5.3-flash"
+            "model": "deepseek-v4.1-flash"
           }
         }
       }
