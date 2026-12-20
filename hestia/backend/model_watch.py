@@ -139,8 +139,8 @@ DEFAULT_POLICY = {
     "preferred": [
         p.strip() for p in os.environ.get(
             "HESTIA_MODEL_WATCH_PREFERRED",
-            "opencode-go/beam-free,opencode-go/glm-5.3,"
-            "opencode-go/glm-5.3-flash").split(",")
+            "opencode-go/glm-5.3-flash,opencode-go/deepseek-v4.1-flash,"
+            "opencode-go/glm-5.3,opencode-go/longcat-2.5").split(",")
         if p.strip()
     ],
 }
