@@ -21,6 +21,9 @@ klassischen Keys kannten. Diese Tests halten fest:
   9. `skills.disabled` überlebt Apply und Serialisierung; ungültige
      skills-Sektionen werden abgelehnt; Listen werden im Merge ersetzt statt
      konkateniert (hermes.py UND der eingebettete Merge aus apply-hermes.sh).
+  10. `mcp-bons`/`mcp-opengym` sind in BUILTIN_TOOLSETS freigegeben und die
+      vollständige Toolset-Liste der echten SOT passt durch h.apply()
+      (Model-Watch-Fix 20.12.2026: CI grün, Live-Apply rot).
 
 Läuft mit pytest UND direkt:
     pytest -q hestia/ci/test_hermes.py
@@ -876,6 +879,53 @@ def main():
                   proc.returncode == 0 and "Zeichen)" in proc.stderr
                   and "neu-ha-token" not in proc.stderr and "alt-ha" not in proc.stderr,
                   proc.stderr.strip())
+
+    print("\n[17] platform_toolsets: mcp-bons/mcp-opengym im Runtime-Apply (Model-Watch-Fix)")
+    # Regression zum 20.12.2026: BUILTIN_TOOLSETS kannte die beiden Namen
+    # nicht → der Live-Model-Watch-Apply der SOT schlug alle 5 Minuten fehl
+    # ("unbekannte Toolsets mcp-bons, mcp-opengym"), während
+    # hestia/ci/validate.py (HERMES_TOOLSETS) sie akzeptierte — CI grün,
+    # Runtime rot.
+    h = reset()
+    check("mcp-bons in BUILTIN_TOOLSETS", "mcp-bons" in h.BUILTIN_TOOLSETS)
+    check("mcp-opengym in BUILTIN_TOOLSETS", "mcp-opengym" in h.BUILTIN_TOOLSETS)
+    payload = json.loads(json.dumps(PANEL_PAYLOAD))
+    payload["platform_toolsets"] = {"api_server": ["web", "mcp-bons", "mcp-opengym"]}
+    h.apply(payload)
+    written = json.loads(FILES[HERMES_PATH])
+    check("mcp-bons/mcp-opengym als API-Toolsets erlaubt",
+          written.get("platform_toolsets", {}).get("api_server")
+          == ["web", "mcp-bons", "mcp-opengym"],
+          str(written.get("platform_toolsets")))
+
+    # Die ECHTE SOT muss in ihrer Gänze durch das Runtime-Validation passen:
+    # jedes Toolset aus platform_toolsets.api_server der Datei
+    # .opencode/hestia-hermes.jsonc liegt in BUILTIN_TOOLSETS.
+    sot_path = os.path.join(root, ".opencode", "hestia-hermes.jsonc")
+    sot_src = open(sot_path, encoding="utf-8").read()
+    m_ts = re.search(r'"platform_toolsets"\s*:\s*\{.*?"api_server"\s*:\s*\[(.*?)\]',
+                     sot_src, re.S)
+    if m_ts is None:
+        check("SOT platform_toolsets.api_server extrahierbar", False, sot_path)
+    else:
+        sot_toolsets = re.findall(r'"([^"]+)"', m_ts.group(1))
+        check("SOT-Toolsets extrahiert (inkl. mcp-bons/mcp-opengym)",
+              {"mcp-bons", "mcp-opengym"} <= set(sot_toolsets), str(sot_toolsets))
+        unknown = sorted(t for t in sot_toolsets if t not in h.BUILTIN_TOOLSETS)
+        check("alle SOT-Toolsets in BUILTIN_TOOLSETS (Live-Apply schlägt nicht fehl)",
+              not unknown, str(unknown))
+        # Funktional: vollständige SOT-Liste durch h.apply() validieren.
+        h = reset()
+        payload = json.loads(json.dumps(PANEL_PAYLOAD))
+        payload["platform_toolsets"] = {"api_server": sot_toolsets}
+        try:
+            h.apply(payload)
+            written = json.loads(FILES[HERMES_PATH])
+            check("komplette SOT-Toolset-Liste wird angewendet",
+                  written.get("platform_toolsets", {}).get("api_server") == sot_toolsets,
+                  str(written.get("platform_toolsets")))
+        except h.ApplyError as e:
+            check("komplette SOT-Toolset-Liste wird angewendet", False, str(e))
 
     return 1 if fails else 0
 

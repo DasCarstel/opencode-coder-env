@@ -47,6 +47,11 @@ BUILTIN_TOOLSETS = frozenset({
     "mcp-music-assistant",
     # obsidian-rag (Embedding-Suche ueber den Obsidian-Space, nur default-Profil)
     "mcp-obsidian-rag",
+    # bons + opengym: in der SOT (.opencode/hestia-hermes.jsonc) und
+    # hestia/ci/validate.py (HERMES_TOOLSETS) freigegebene MCP-Toolsets,
+    # auch von hermes/profiles/health/config.yaml genutzt — ohne diese
+    # Einträge schlägt der Live-Model-Watch-Apply fehl.
+    "mcp-bons", "mcp-opengym",
 })
 # Alias-Regel für platforms.<plattform>.extra.model_routes.
 MODEL_ROUTE_ALIAS = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
