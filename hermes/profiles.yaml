@@ -12,12 +12,15 @@ exclude:
   - svelte
 
 # Modell + Fallback-Kette, analog .opencode/hestia-hermes.jsonc
-# (primary/fallback; 2026-11-03: beam-contributor nach Speed-Scan).
+# (primary/fallback; 2026-12-20: beam-contributor wird vom Live-Katalog
+# abgelehnt (catalog.usable), beam-free existiert nicht mehr — daher
+# glm-5.3-flash, das die Voice-Route hermes-voice bereits erfolgreich nutzt;
+# longcat-2.5-preview-free → longcat-2.5, letzteres ist im Katalog gueltig).
 models:
-  default: opencode-go/beam-contributor
+  default: opencode-go/glm-5.3-flash
   fallback:
     - opencode-go/deepseek-v4.1-flash
-    - opencode-go/longcat-2.5-preview-free
+    - opencode-go/longcat-2.5
 
 # Globale Namenszuordnung MCP-Server-Name (workspaces/*/opencode.json) →
 # Hermes-Servername. Die oCIS-Server heißen in Hermes ocis-private und

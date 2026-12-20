@@ -1,0 +1,22 @@
+# GENERIERT von hermes/scripts/gen-profiles.py — Änderungen werden beim nächsten Lauf überschrieben
+# Quelle: workspaces/general/craft (opencode.json + AGENTS.md) + hermes/mcp-servers.yaml + hermes/profiles.yaml
+# Skills des Workspaces (Enable-Pfade; Hermes-'skills' kennt nur 'disabled', daher hier nur dokumentiert): (keine)
+
+model:
+  provider: opencode-go
+  default: glm-5.3-flash
+fallback_providers:
+  - provider: opencode-go
+    model: deepseek-v4.1-flash
+  - provider: opencode-go
+    model: longcat-2.5
+platform_toolsets:
+  api_server:
+    - mcp-filmcraft
+    - mcp-filmcraft-headless
+    - memory
+    - skills
+    - terminal
+    - vision
+    - web
+    - delegation

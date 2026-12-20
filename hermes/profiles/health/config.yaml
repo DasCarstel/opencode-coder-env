@@ -4,12 +4,12 @@
 
 model:
   provider: opencode-go
-  default: beam-contributor
+  default: glm-5.3-flash
 fallback_providers:
   - provider: opencode-go
     model: deepseek-v4.1-flash
   - provider: opencode-go
-    model: longcat-2.5-preview-free
+    model: longcat-2.5
 mcp_servers:
   picnic:
     command: /opt/data/picnic/run.sh

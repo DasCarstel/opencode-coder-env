@@ -62,7 +62,7 @@ MANAGED_FILES = ("config.yaml", "AGENTS.md")
 # angehängt werden (analog SOT .opencode/hestia-hermes.jsonc).
 TOOLSET_TAIL = ["memory", "skills", "terminal", "vision", "web", "delegation"]
 
-DEFAULT_MODEL = "opencode-go/beam-contributor"
+DEFAULT_MODEL = "opencode-go/glm-5.3-flash"
 
 
 # ── Mini-YAML (Lesen) ─────────────────────────────────────────────────────────

@@ -4,18 +4,18 @@
 
 model:
   provider: opencode-go
-  default: beam-contributor
+  default: glm-5.3-flash
 fallback_providers:
   - provider: opencode-go
     model: deepseek-v4.1-flash
   - provider: opencode-go
-    model: longcat-2.5-preview-free
+    model: longcat-2.5
 mcp_servers:
   ssh-mcp-cleve:
     type: stdio
     command: ssh-mcp
     args:
-      - "--config=/root/.config/ssh-mcp/config-cleve.toml"
+      - "--config=/opt/data/ssh-mcp/config-cleve.toml"
 platform_toolsets:
   api_server:
     - mcp-ssh-mcp-cleve

@@ -739,10 +739,13 @@ def main():
                 fh.write("# Haupt-.env\n"
                          "COMMON_A=wert-a1\n"
                          "COMMON_B=geheim-b1\n"
-                         "NEW_C=neu-c1\n")
+                         "NEW_C=neu-c1\n"
+                         "NTFY_SERVER_URL=https://ntfy.example\n")
             with open(prof_env, "w", encoding="utf-8") as fh:
                 fh.write("# Profil-.env\n"
                          "COMMON_B=geheim-b-alt\n"
+                         "NTFY_TOPIC=alt-topic\n"
+                         "NTFY_TOKEN=alt-token\n"
                          "PROFIL_D=nur-profil\n"
                          "export EXPORTED_E=bleibt\n")
             sync_file = os.path.join(tmp, "sync-env.py")
@@ -764,8 +767,12 @@ def main():
             check("Merge: export-Form erhalten", "export EXPORTED_E=bleibt" in merged)
             check("Merge: Kommentare der Profil-.env bleiben",
                   merged.startswith("# Profil-.env\n"), merged[:40])
+            check("Merge: NTFY_* nie aus der Haupt-.env übernommen, "
+                  "vorhandene NTFY_-Zeilen entfernt (Duplicate-Credential-Fix)",
+                  "NTFY_" not in merged and "removed=2" in proc.stderr,
+                  merged)
             check("Merge: nur Zahlen im stderr, kein Key-Wert",
-                  proc.returncode == 0 and "added=2 updated=1 kept=2" in proc.stderr
+                  proc.returncode == 0 and "added=2 updated=1 kept=2 removed=2" in proc.stderr
                   and "geheim" not in proc.stderr and "wert-a1" not in proc.stderr
                   and "neu-c1" not in proc.stderr, proc.stderr.strip())
 

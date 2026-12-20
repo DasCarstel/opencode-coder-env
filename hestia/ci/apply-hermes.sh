@@ -31,6 +31,11 @@
 #     BAO_SECRETS unten. Fail-safe: Pfad/Feld nicht lesbar oder zu kurz →
 #     Warnung, bestehender Wert bleibt. Läuft VOR dem Profil-.env-Sync (6a),
 #     damit die Profile die frischen Werte im selben Apply erben.
+# 5d) ssh-mcp im Hermes-Volume materialisieren (provision_hermes_ssh_mcp):
+#     /opt/data/ssh-mcp/{config-full.toml,config-cleve.toml,keys/*,transfers}
+#     aus denselben OpenBao-Secrets wie startup.sh (coder-templates/shared)
+#     (Container-Pfad = Host /etc/docker/hermes/data/ssh-mcp). Läuft vor
+#     "hermes config check".
 # 6) dasselbe für jedes weitere SOT-Profil ("profiles") — der Multiplexer
 #    bedient mehrere Profile mit je eigenen Dateien unter /opt/data/profiles/
 # 6a) Profil-.envs ADDITIV mit der Haupt-.env abgleichen (/opt/data/.env →
@@ -85,6 +90,22 @@ BAO_SECRETS=(
   "HA_KLEVE_LLA_TOKEN|secret/data/mcp/homeassistant-kleve|api_key|100"
   "HOMARR_API_KEY|secret/data/mcp/homarr|api_key|20"
   "AUTHENTIK_TOKEN|secret/data/mcp/authentik|api_key|20"
+)
+# 5d) ssh-mcp im Hermes-Volume bereitstellen (Configs + Keys aus OpenBao).
+# Container-Pfad /opt/data/ssh-mcp = Host /etc/docker/hermes/data/ssh-mcp —
+# Hermes läuft als UID 10000 mit HOME=/opt/data, /root/.config/ssh-mcp
+# existiert im Container nicht. Denselben OpenBao-Zugriff wie 5a/5b
+# (AppRole bevorzugt, sonst OPENBAO_TOKEN_FILE), deaktivierbar.
+HERMES_SYNC_SSH_MCP="${HERMES_SYNC_SSH_MCP:-true}"
+SSH_MCP_DIR_IN_CONTAINER="/opt/data/ssh-mcp"
+SSH_MCP_KEY_DIR_IN_CONTAINER="/opt/data/ssh-mcp/keys"
+# Gleiche Pfade/Felder wie startup.sh (coder-templates/shared): Feld
+# "private_key"; ssh-mcp-laptop liefert zusätzlich host/user für das
+# carsten-laptop-Profil in config-full.toml.
+SSH_MCP_OPENBAO_KEYS=(
+  "mcp|secret/data/mcp/ssh-mcp"
+  "mcp_pc|secret/data/mcp/ssh-mcp-pc"
+  "mcp_laptop|secret/data/mcp/ssh-mcp-laptop"
 )
 # SOT der Konten — dort steht der Name des aktiven opencode-go-Abos (default1..3).
 HESTIA_ACCOUNTS_PATH="${HESTIA_ACCOUNTS_PATH:-${SOT_PATH%/*}/hestia-accounts.jsonc}"
@@ -828,6 +849,345 @@ PY
   echo "✓ [$label] 5b-Secrets aus OpenBao synchronisiert (${ok_names[*]} · Backup: $env_file.bak-hestia-*)"
 }
 
+# --- 5d) ssh-mcp im Hermes-Volume bereitstellen (Configs + Keys aus OpenBao) ---
+# Die Registry-Server ssh-mcp/ssh-mcp-cleve (hermes/mcp-servers.yaml) rufen
+#   ssh-mcp --config=/opt/data/ssh-mcp/config-{full,cleve}.toml
+# auf. /root/.config/ssh-mcp existiert im Hermes-Container nicht (Hermes läuft
+# als UID 10000, HOME=/opt/data) — die Konfiguration gehört ins Volume
+# (/opt/data/ssh-mcp, Host: /etc/docker/hermes/data/ssh-mcp). Diese Funktion
+# materialisiert sie aus denselben OpenBao-Secrets wie
+# startup.sh (coder-templates/shared) (SSH_MCP_OPENBAO_KEYS oben, Feld
+# "private_key"; ssh-mcp-laptop liefert zusätzlich host/user).
+# Die TOML-Templates entsprechen 1:1 startup.sh — mit angepasstem keyRef
+# (/opt/data/ssh-mcp/keys/…) und transferRoot (/opt/data/ssh-mcp/transfers).
+# Sicherheit: Werte wandern ausschließlich über Dateien/stdin, nie über argv
+# und nie ins Log (nur Namen/Anzahl). Fail-safe: OpenBao nicht nutzbar oder
+# gar kein Key lesbar → Warnung, bestehende Dateien bleiben unangetastet.
+# Idempotent: Verzeichnisse/Dateien werden in-place (cat >) überschrieben,
+# kein mv ins Volume; im Neustart-Hash (hermes_state_hash) zählen nur
+# config.yaml/.env — ein reiner ssh-mcp-Key-Austausch löst also keinen
+# Hermes-Neustart aus (die stdio-Server lesen den Key beim nächsten Spawn).
+provision_hermes_ssh_mcp() {
+  if [[ "$HERMES_SYNC_SSH_MCP" != "true" ]]; then
+    echo "→ ssh-mcp-Bereitstellung (5d) deaktiviert (HERMES_SYNC_SSH_MCP=false)"
+    return 0
+  fi
+  local token=""
+  if [[ -n "${OPENBAO_ROLE_ID:-}" && -n "${OPENBAO_APPROLE_SECRET_ID:-}" ]]; then
+    # AppRole-Login: die secret_id geht per stdin an curl (--data @-), taucht
+    # also weder in argv noch im Workflow-Log auf.
+    token="$(printf '{"role_id":"%s","secret_id":"%s"}' "$OPENBAO_ROLE_ID" "$OPENBAO_APPROLE_SECRET_ID" \
+      | curl -sS -H 'Content-Type: application/json' --data @- "$OPENBAO_ADDR/v1/auth/approle/login" 2>/dev/null \
+      | python3 -c 'import json, sys
+try:
+    print((json.load(sys.stdin).get("auth") or {}).get("client_token") or "")
+except Exception:
+    print("")')" || token=""
+  elif [[ -r "$OPENBAO_TOKEN_FILE" ]]; then
+    token="$(tr -d ' \r\n' <"$OPENBAO_TOKEN_FILE" 2>/dev/null)" || token=""
+  fi
+  if [[ -z "$token" ]]; then
+    echo "⚠ OpenBao nicht nutzbar (AppRole unvollständig/fehlgeschlagen oder $OPENBAO_TOKEN_FILE fehlt) — ssh-mcp-Dateien bleiben unangetastet" >&2
+    return 0
+  fi
+  # Keys (+ Laptop-Metadaten) holen: Werte landen in $WORK-Dateien, im Log
+  # stehen nur Namen.
+  local entry name path val_len laptop_host="" laptop_user="" fetched=0
+  local -a ok_keys=()
+  for entry in "${SSH_MCP_OPENBAO_KEYS[@]}"; do
+    IFS='|' read -r name path <<<"$entry"
+    curl -sS --max-time 10 -H "X-Vault-Token: $token" "$OPENBAO_ADDR/v1/$path" 2>/dev/null >"$WORK/sshmcp-$name.json" || true
+    python3 - "$WORK/sshmcp-$name.json" "$WORK/sshmcp-$name.key" <<'PY'
+import json, sys
+key = ""
+try:
+    data = (json.load(open(sys.argv[1], encoding="utf-8")).get("data") or {}).get("data") or {}
+    key = str(data.get("private_key") or "").strip()
+except Exception:
+    key = ""
+# Zeilenumbruch wie startup.sh (printf '%s\n'), nur bei vorhandenem Key.
+open(sys.argv[2], "w", encoding="utf-8").write(key + "\n" if key else "")
+PY
+    val_len="$(wc -c <"$WORK/sshmcp-$name.key" 2>/dev/null || echo 0)"
+    if (( val_len > 1 )); then
+      ok_keys+=("$name")
+      fetched=$((fetched + 1))
+    else
+      rm -f "$WORK/sshmcp-$name.key"
+      echo "⚠ ssh-mcp-Key nicht gefunden ($path:private_key) — bestehender Key bleibt unangetastet" >&2
+    fi
+    if [[ "$name" == "mcp_laptop" ]]; then
+      python3 - "$WORK/sshmcp-$name.json" "$WORK/sshmcp-laptop.meta" <<'PY'
+import json, sys
+host = user = ""
+try:
+    data = (json.load(open(sys.argv[1], encoding="utf-8")).get("data") or {}).get("data") or {}
+    host = str(data.get("host") or "").strip()
+    user = str(data.get("user") or "").strip()
+except Exception:
+    pass
+open(sys.argv[2], "w", encoding="utf-8").write(host + "\n" + user + "\n")
+PY
+      laptop_host="$(sed -n '1p' "$WORK/sshmcp-laptop.meta" 2>/dev/null || true)"
+      laptop_user="$(sed -n '2p' "$WORK/sshmcp-laptop.meta" 2>/dev/null || true)"
+    fi
+  done
+  if (( fetched == 0 )); then
+    echo "⚠ ssh-mcp: OpenBao liefert keinen der Keys — $SSH_MCP_DIR_IN_CONTAINER bleibt unangetastet" >&2
+    return 0
+  fi
+  # TOML-Templates lokal bauen (1:1 startup.sh, angepasste Pfade) — der
+  # carsten-laptop-Profilblock wird optional angehängt (nur wenn der Key
+  # geladen ist und 'host' im Secret gefüllt ist, Analog startup.sh).
+  cat >"$WORK/config-full.toml" <<'MCPCFG'
+[defaults]
+defaultProfile = "docker-host"
+approvalMode = "auto"
+transferRoot = "/opt/data/ssh-mcp/transfers"
+
+# Krefeld-Hosts (prod) + Kleve-Hosts (kleve) + Carsten-PC (pc) — Hermes-Variante
+# der startup.sh-config-full.toml (gleiche Profiles/Bindings; keyRef und
+# transferRoot zeigen auf das Hermes-Volume /opt/data/ssh-mcp). Die eingebaute
+# Forbidden-Liste (rm -rf /, mkfs, ...) greift weiterhin.
+[policy.roleBindings.admin]
+prod = ["read-only", "safe", "destructive", "privileged"]
+kleve = ["read-only", "safe", "destructive", "privileged"]
+pc = ["read-only", "safe", "destructive", "privileged"]
+
+[[profiles]]
+name = "docker-host"
+host = "10.0.10.10"
+port = 22
+user = "root"
+auth = "key"
+keyRef = "/opt/data/ssh-mcp/keys/id_ed25519_mcp"
+role = "admin"
+group = "prod"
+approvalPolicy = "auto"
+
+[[profiles]]
+name = "proxmox"
+host = "10.0.10.20"
+port = 22
+user = "root"
+auth = "key"
+keyRef = "/opt/data/ssh-mcp/keys/id_ed25519_mcp"
+role = "admin"
+group = "prod"
+approvalPolicy = "auto"
+
+[[profiles]]
+name = "truenas"
+host = "10.0.10.30"
+port = 22
+user = "root"
+auth = "key"
+keyRef = "/opt/data/ssh-mcp/keys/id_ed25519_mcp"
+role = "admin"
+group = "prod"
+approvalPolicy = "auto"
+
+[[profiles]]
+name = "pbs"
+host = "10.0.10.21"
+port = 22
+user = "root"
+auth = "key"
+keyRef = "/opt/data/ssh-mcp/keys/id_ed25519_mcp"
+role = "admin"
+group = "prod"
+approvalPolicy = "auto"
+
+[[profiles]]
+name = "coder"
+host = "10.0.10.17"
+port = 22
+user = "root"
+auth = "key"
+keyRef = "/opt/data/ssh-mcp/keys/id_ed25519_mcp"
+role = "admin"
+group = "prod"
+approvalPolicy = "auto"
+
+[[profiles]]
+name = "unifi"
+host = "10.0.0.1"
+port = 22
+user = "root"
+auth = "key"
+keyRef = "/opt/data/ssh-mcp/keys/id_ed25519_mcp"
+role = "admin"
+group = "prod"
+approvalPolicy = "auto"
+
+[[profiles]]
+name = "media"
+host = "10.0.10.25"
+port = 22
+user = "root"
+auth = "key"
+keyRef = "/opt/data/ssh-mcp/keys/id_ed25519_mcp"
+role = "admin"
+group = "prod"
+approvalPolicy = "auto"
+
+[[profiles]]
+name = "test"
+host = "10.0.10.40"
+port = 22
+user = "root"
+auth = "key"
+keyRef = "/opt/data/ssh-mcp/keys/id_ed25519_mcp"
+role = "admin"
+group = "prod"
+approvalPolicy = "auto"
+
+# Carsten-PC (Windows, User-VLAN 10.0.0.0/24) — eigener Key (ssh-mcp-pc)
+[[profiles]]
+name = "carsten-pc"
+host = "10.0.0.20"
+port = 22
+user = "carst"
+auth = "key"
+keyRef = "/opt/data/ssh-mcp/keys/id_ed25519_mcp_pc"
+role = "admin"
+group = "pc"
+approvalPolicy = "auto"
+
+# Cleve Hosts (via Tailscale-Tunnel / Subnet-Route)
+[[profiles]]
+name = "cleve-proxmox"
+host = "192.168.178.50"
+port = 22
+user = "root"
+auth = "key"
+keyRef = "/opt/data/ssh-mcp/keys/id_ed25519_mcp"
+role = "admin"
+group = "kleve"
+approvalPolicy = "auto"
+
+[[profiles]]
+name = "cleve-truenas"
+host = "192.168.178.51"
+port = 22
+user = "root"
+auth = "key"
+keyRef = "/opt/data/ssh-mcp/keys/id_ed25519_mcp"
+role = "admin"
+group = "kleve"
+approvalPolicy = "auto"
+
+[[profiles]]
+name = "cleve-docker"
+host = "192.168.178.52"
+port = 22
+user = "root"
+auth = "key"
+keyRef = "/opt/data/ssh-mcp/keys/id_ed25519_mcp"
+role = "admin"
+group = "kleve"
+approvalPolicy = "auto"
+MCPCFG
+  cat >"$WORK/config-cleve.toml" <<'MCPCFG'
+[defaults]
+defaultProfile = "cleve-docker"
+approvalMode = "auto"
+transferRoot = "/opt/data/ssh-mcp/transfers"
+
+# Nur Kleve-Hosts (via Tailscale-Tunnel / Subnet-Route) — Cleve-Variante der
+# startup.sh-config-cleve.toml für den cleve-Hermes-Arbeitsbereich. Kein
+# prod-Binding: Krefeld-Hosts sind hier bewusst nicht definiert (harte
+# Trennlinie Site-Krefeld / Site-Kleve).
+[policy.roleBindings.admin]
+kleve = ["read-only", "safe", "destructive", "privileged"]
+
+[[profiles]]
+name = "cleve-proxmox"
+host = "192.168.178.50"
+port = 22
+user = "root"
+auth = "key"
+keyRef = "/opt/data/ssh-mcp/keys/id_ed25519_mcp"
+role = "admin"
+group = "kleve"
+approvalPolicy = "auto"
+
+[[profiles]]
+name = "cleve-truenas"
+host = "192.168.178.51"
+port = 22
+user = "root"
+auth = "key"
+keyRef = "/opt/data/ssh-mcp/keys/id_ed25519_mcp"
+role = "admin"
+group = "kleve"
+approvalPolicy = "auto"
+
+[[profiles]]
+name = "cleve-docker"
+host = "192.168.178.52"
+port = 22
+user = "root"
+auth = "key"
+keyRef = "/opt/data/ssh-mcp/keys/id_ed25519_mcp"
+role = "admin"
+group = "kleve"
+approvalPolicy = "auto"
+MCPCFG
+  if [[ -f "$WORK/sshmcp-mcp_laptop.key" && -n "$laptop_host" && "$laptop_host" != *'"'* ]]; then
+    # Profil carsten-laptop in config-full.toml ergänzen — analog startup.sh
+    # (Binding nur setzen, wenn das Profil existiert; idempotent gegen
+    # Doppel-Eintrag, falls ein älterer Apply ihn schon geschrieben hatte).
+    python3 - "$WORK/config-full.toml" "$laptop_host" "${laptop_user:-carst}" <<'PYLAP'
+import sys
+
+path, host, user = sys.argv[1], sys.argv[2], sys.argv[3]
+with open(path, encoding="utf-8") as fh:
+    lines = fh.read().splitlines()
+if any(line.strip() == 'name = "carsten-laptop"' for line in lines):
+    sys.exit(0)
+binding = 'laptop = ["read-only", "safe", "destructive", "privileged"]'
+idx = next(i for i, line in enumerate(lines)
+           if line.strip() == "[policy.roleBindings.admin]")
+lines.insert(idx + 1, binding)
+lines.extend([
+    "",
+    "# Carsten-Laptop (Linux, via Tailscale) — eigener Key (ssh-mcp-laptop), Host aus OpenBao",
+    "[[profiles]]",
+    'name = "carsten-laptop"',
+    f'host = "{host}"',
+    "port = 22",
+    f'user = "{user}"',
+    'auth = "key"',
+    'keyRef = "/opt/data/ssh-mcp/keys/id_ed25519_mcp_laptop"',
+    'role = "admin"',
+    'group = "laptop"',
+    'approvalPolicy = "auto"',
+])
+with open(path, "w", encoding="utf-8") as fh:
+    fh.write("\n".join(lines) + "\n")
+PYLAP
+  fi
+  # Verzeichnisse im Volume anlegen (0700, Transfer-Verzeichnis inklusive).
+  if ! "${SSH[@]}" "docker exec -u 0 '$HERMES_CONTAINER' sh -lc 'mkdir -p $SSH_MCP_KEY_DIR_IN_CONTAINER $SSH_MCP_DIR_IN_CONTAINER/transfers && chmod 700 $SSH_MCP_DIR_IN_CONTAINER $SSH_MCP_KEY_DIR_IN_CONTAINER $SSH_MCP_DIR_IN_CONTAINER/transfers && chown 10000:10000 $SSH_MCP_KEY_DIR_IN_CONTAINER $SSH_MCP_DIR_IN_CONTAINER/transfers'" 2>/dev/null; then
+    echo "✗ ssh-mcp-Verzeichnisse konnten nicht angelegt werden: $SSH_MCP_DIR_IN_CONTAINER" >&2
+    return 1
+  fi
+  # Backup vorhandener Configs (Suffix mcp → trim_backups räumt sie am Ende
+  # mit auf). Die Keys selbst werden nicht gebackuped — sie kommen unverändert
+  # aus OpenBao und sind dort versioniert.
+  "${SSH[@]}" "docker exec -u 0 '$HERMES_CONTAINER' sh -lc 'for f in $SSH_MCP_DIR_IN_CONTAINER/config-full.toml $SSH_MCP_DIR_IN_CONTAINER/config-cleve.toml; do if [ -f \$f ]; then cp -a \$f \$f.bak-mcp-\$(date +%s); fi; done'" >/dev/null 2>&1 || true
+  # TOMLs + Keys in-place schreiben (cat > — ein mv ins Volume scheitert).
+  local f
+  for f in config-full.toml config-cleve.toml; do
+    "${SSH[@]}" "docker exec -i -u 0 '$HERMES_CONTAINER' sh -lc 'cat > $SSH_MCP_DIR_IN_CONTAINER/$f && chmod 600 $SSH_MCP_DIR_IN_CONTAINER/$f && chown 10000:10000 $SSH_MCP_DIR_IN_CONTAINER/$f'" <"$WORK/$f"
+  done
+  for name in "${ok_keys[@]}"; do
+    "${SSH[@]}" "docker exec -i -u 0 '$HERMES_CONTAINER' sh -lc 'cat > $SSH_MCP_KEY_DIR_IN_CONTAINER/id_ed25519_$name && chmod 600 $SSH_MCP_KEY_DIR_IN_CONTAINER/id_ed25519_$name && chown 10000:10000 $SSH_MCP_KEY_DIR_IN_CONTAINER/id_ed25519_$name'" <"$WORK/sshmcp-$name.key"
+  done
+  echo "✓ ssh-mcp bereitgestellt: $SSH_MCP_DIR_IN_CONTAINER/config-{full,cleve}.toml (keyRef /opt/data/ssh-mcp/keys, transferRoot …/transfers) · Keys: ${ok_keys[*]} · Owner 10000:10000, Verzeichnisse 0700, Dateien 0600"
+}
+
 # Immer anwenden — unabhaengig von POOL_FOLLOW. Faellt die Validierung durch,
 # bricht das Skript ab (set -e) und die .env bleibt unveraendert.
 write_api_server "$ENV_IN_CONTAINER" "default"
@@ -1386,6 +1746,14 @@ sync_hermes_bao_secrets "$ENV_IN_CONTAINER" "default"
 #   - Keys der Haupt-.env: fehlend → angehängt, vorhanden → Wert aktualisiert
 #   - Keys NUR in der Profil-.env (z. B. profil-eigene Zugänge): bleiben —
 #     es wird nichts gelöscht, Kommentare/Reihenfolge der Profil-.env bleiben
+#   - NTFY_* wird niemals in die Profil-.env geschrieben und vorhandene
+#     NTFY_-Zeilen werden dort entfernt: nur das Default-Profil besitzt einen
+#     ntfy-Inbound-Adapter (kein Profil-config.yaml hat einen ntfy-Block).
+#     Die kopierten NTFY_TOKEN/NTFY_TOPIC-Keys liessen in JEDEM Profil einen
+#     eigenen ntfy-Adapter mit DEMSELBEN Credential starten — das Gateway
+#     verweigerte daraufhin den Start ("Profile 'default' and '<p>' both
+#     configure ntfy with the same credential"). Die Entfernung greift auch,
+#     wenn sonst nichts geändert wird (cmp-Prüfung unten sieht den Unterschied).
 #   - kleve wird NIEMALS angefasst (handgepflegtes Profil, eigene Key-Welt)
 #   - Besitzer/Rechte beim Write-back: 10000:10000, 0600 (wie die übrigen
 #     .envs im Volume)
@@ -1416,18 +1784,33 @@ Regeln:
   - Keys NUR in der Profil-.env bleiben unangetastet — es wird nichts
     gelöscht; Kommentare, Leerzeilen und die Reihenfolge der Profil-.env
     bleiben erhalten.
+  - NTFY_* wird AUSGENOMMEN: NTFY_-Keys werden niemals aus der Haupt-.env
+    in die Profil-.env geschrieben und vorhandene NTFY_-Zeilen in der
+    Profil-.env werden entfernt. Grund: Nur das Default-Profil besitzt einen
+    ntfy-Inbound-Adapter (kein Profil-config.yaml hat einen ntfy-Block);
+    durch die kopierten NTFY_TOKEN/NTFY_TOPIC-Keys startete in jedem Profil
+    ein eigener ntfy-Adapter mit DEMSELBEN Credential — das Gateway
+    verweigerte dann den Start ("Profile 'default' and '<p>' both configure
+    ntfy with the same credential"). kleve ist hiervon nicht betroffen (wird
+    ohnehin nie angefasst und hat keine NTFY_*-Zeilen).
   - `export KEY=…` wird in beiden Dateien erkannt und in dieser Form
     beibehalten (die Haupt-.env-Zeile wird wörtlich übernommen).
-  - Idempotent: zweimal laufen lassen → byte-identisches Ergebnis.
+  - Idempotent: zweimal laufen lassen → byte-identisches Ergebnis. Die
+    NTFY_-Entfernung greift auch, wenn sonst nichts geändert wird (die
+    Ausgabe unterscheidet sich dann in genau den gelöschten Zeilen — der
+    cmp-Aufruf im Apply erkennt das und schreibt die Datei).
 
 Ausgabe nur Zahlen auf stderr, NIE Werte:
-  added=N updated=N kept=N
+  added=N updated=N kept=N removed=N
 Exit-Codes: 0 ok · 2 Haupt-.env fehlt/unlesbar · 3 Profil-.env unlesbar
 """
 import re
 import sys
 
 _ENV_LINE = re.compile(r"^(\s*(?:export\s+)?)([A-Za-z_][A-Za-z0-9_]*)\s*=")
+
+# Nur das Default-Profil besitzt den ntfy-Inbound-Adapter — siehe Docstring.
+_NTFY_PREFIX = "NTFY_"
 
 
 def env_keys(text):
@@ -1455,12 +1838,18 @@ def main():
     except OSError as exc:
         sys.stderr.write(f"⚠ [{label}] Profil-.env nicht lesbar: {exc}\n")
         return 3
-    main_keys = env_keys(main_text)
+    # NTFY_* niemals aus der Haupt-.env übernehmen (ntfy gehört nur dem
+    # Default-Profil — sonst Duplicate-Credential, Gateway startet nicht).
+    main_keys = {k: v for k, v in env_keys(main_text).items()
+                 if not k.startswith(_NTFY_PREFIX)}
     prof_keys = env_keys(prof_text)
 
-    out, updated = [], set()
+    out, updated, removed = [], set(), 0
     for line in prof_text.splitlines():
         m = _ENV_LINE.match(line)
+        if m and m.group(2).startswith(_NTFY_PREFIX):
+            removed += 1            # vorhandene NTFY_-Zeilen fallen weg
+            continue
         if m and m.group(2) in main_keys:
             if main_keys[m.group(2)] != line and m.group(2) not in updated:
                 updated.add(m.group(2))
@@ -1478,9 +1867,11 @@ def main():
         text += "\n"
     with open(sys.argv[3], "w", encoding="utf-8") as fh:
         fh.write(text)
-    kept = len([k for k in prof_keys if k not in main_keys])
+    kept = len([k for k in prof_keys
+                if k not in main_keys and not k.startswith(_NTFY_PREFIX)])
     sys.stderr.write(
-        f"  → [{label}] .env-Sync: added={added} updated={len(updated)} kept={kept}\n")
+        f"  → [{label}] .env-Sync: added={added} updated={len(updated)} "
+        f"kept={kept} removed={removed}\n")
     return 0
 
 
@@ -1583,6 +1974,7 @@ fi
 # Passwort-Zeile in der .env zählt über den gewohnten Hash-Mechanismus.
 install_fast_paths
 patch_api_tool_surface
+provision_hermes_ssh_mcp
 sync_hermes_service_password "$ENV_IN_CONTAINER" "default"
 
 # --- 6) Validierung ----------------------------------------------------------
@@ -1643,6 +2035,9 @@ fi
 # Backup zu löschen, das ein Rollback bräuchte.
 trim_backups "$CONFIG_IN_CONTAINER"
 trim_backups "$ENV_IN_CONTAINER"
+# ssh-mcp-Configs (5d) backupen mit Suffix mcp — hier mit aufräumen.
+trim_backups "$SSH_MCP_DIR_IN_CONTAINER/config-full.toml"
+trim_backups "$SSH_MCP_DIR_IN_CONTAINER/config-cleve.toml"
 if [[ -n "$TRIM_PROFILE_TARGETS" ]]; then
   while IFS= read -r P_TRIM; do
     [[ -z "$P_TRIM" ]] && continue

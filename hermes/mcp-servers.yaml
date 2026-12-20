@@ -109,16 +109,21 @@ servers:
     type: stdio
     # Docker-Host-Variante (config-full.toml), wie in
     # workspaces/infrastructure/server-management und .../homeassistant.
+    # 2026-12-20: /root/.config/ssh-mcp existiert im Hermes-Container nicht
+    # (Hermes läuft als UID 10000, HOME=/opt/data); die Configs + Keys
+    # provisioniert apply-hermes.sh (provision_hermes_ssh_mcp) aus OpenBao
+    # in das Volume unter /opt/data/ssh-mcp/ (Host: /etc/docker/hermes/data/
+    # ssh-mcp/).
     command: ssh-mcp
     args:
-      - "--config=/root/.config/ssh-mcp/config-full.toml"
+      - "--config=/opt/data/ssh-mcp/config-full.toml"
   ssh-mcp-cleve:
     type: stdio
     # Cleve-Variante: eigenes ssh-mcp-Profil (config-cleve.toml statt
     # config-full.toml) — deshalb eigener Registry-Eintrag.
     command: ssh-mcp
     args:
-      - "--config=/root/.config/ssh-mcp/config-cleve.toml"
+      - "--config=/opt/data/ssh-mcp/config-cleve.toml"
   homarr:
     type: http
     url: "https://homarr.mueller-nas.de/api/mcp"

@@ -2,7 +2,7 @@
 """Regressionstests für hermes/scripts/gen-profiles.py — komplett ohne Netz.
 
 Abgedeckt:
-  1. Namenszuordnung: 7 nicht-ausgeschlossene Workspaces → 7 Profile,
+  1. Namenszuordnung: 8 nicht-ausgeschlossene Workspaces → 8 Profile,
      grafana/svelte ausgeschlossen (Exclude matcht Pfad UND Basename).
   2. Override: minijob → "mueller-connect" mit mcp-ocis-muellerconnect als
      Toolset UND definiertem Server (obwohl der Workspace KEINE mcp-Sektion
@@ -79,7 +79,7 @@ servers:
     type: stdio
     command: ssh-mcp
     args:
-      - "--config=/root/.config/ssh-mcp/config-full.toml"
+      - "--config=/opt/data/ssh-mcp/config-full.toml"
   homarr:
     type: http
     url: "https://homarr.example/api/mcp"
@@ -104,9 +104,11 @@ def main():
 
     # ── 1–3, 7: echter Repo-Stand ────────────────────────────────────────────
     profiles = gp.build_profiles(REPO_ROOT)
-    check("Namenszuordnung: 7 nicht-ausgeschlossene Workspaces → 7 Profile",
+    check("Namenszuordnung: 8 nicht-ausgeschlossene Workspaces → 8 Profile "
+          "(seit 02fec2d zusätzlich craft)",
           set(profiles) == {"general", "health", "mueller-connect", "tabletten",
-                            "homeassistant", "server-management", "cleve"},
+                            "homeassistant", "server-management", "cleve",
+                            "craft"},
           sorted(profiles))
     check("Ausschluss: grafana/svelte erzeugen kein Profil",
           not ({"grafana", "svelte"} & set(profiles)))
@@ -133,9 +135,11 @@ def main():
               "OCIS_MCP_APP_TOKEN_VALUE"] == "${env:OCIS_MUELLERCONNECT_TOKEN}"
           and "Env-Abbildung" in mc["config.yaml"])
     check("Modell-Defaults aus profiles.yaml (model + fallback_providers)",
-          conf["model"] == {"provider": "opencode-go", "default": "beam-contributor"}
+          conf["model"] == {"provider": "opencode-go", "default": "glm-5.3-flash"}
           and conf["fallback_providers"][0] ==
-          {"provider": "opencode-go", "model": "deepseek-v4.1-flash"})
+          {"provider": "opencode-go", "model": "deepseek-v4.1-flash"}
+          and conf["fallback_providers"][1] ==
+          {"provider": "opencode-go", "model": "longcat-2.5"})
 
     check("general/health → Profil 'health' (Basename-Zuordnung)",
           "health" in profiles and "mcp-picnic"
