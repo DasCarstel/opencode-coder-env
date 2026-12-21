@@ -436,7 +436,7 @@ def message_text(message):
             chunks.append(content)
         elif isinstance(content, list):
             for part in content:
-                if isinstance(part, dict):
+                if isinstance(part, dict) and part.get("type") in (None, "text"):
                     text = part.get("text")
                     if isinstance(text, str) and text:
                         chunks.append(text)
@@ -485,18 +485,24 @@ def print_answer(args, sid, text):
 def wait_for_answer(client, sid, since_ms, wait_seconds):
     """Nach dem Versand auf die Antwort pollen.
 
-    Rueckgabe: ("answer", text) | ("form", form_dict) | ("timeout", None).
+    Rueckgabe: ("answer", text) | ("form", form_dict) | ("idle", idle_msg)
+    | ("timeout", None).
     Reihenfolge der Pruefung: erst Formular (Rueckfrage blockiert den Turn),
-    dann vollstaendige Assistant-Antwort nach since_ms.
+    dann Turn-Ende (type=idle) nach since_ms - erst danach ist die letzte
+    Assistant-Nachricht die echte Endantwort und nicht nur eine Vorrede vor
+    einem Tool-Call.
     """
     deadline = time.time() + wait_seconds
     while True:
         form = client.pending_form(sid)
         if form is not None:
             return ("form", form)
-        answer = client.last_assistant_answer(sid, since_ms)
-        if answer is not None and answer.strip():
-            return ("answer", answer)
+        idle = client.turn_idle_after(sid, since_ms)
+        if idle is not None:
+            answer = client.last_assistant_answer(sid, since_ms)
+            if answer is not None and answer.strip():
+                return ("answer", answer)
+            return ("idle", idle)
         remaining = deadline - time.time()
         if remaining <= 0:
             return ("timeout", None)
@@ -600,12 +606,28 @@ class OpenCodeClient(object):
         messages = payload.get("data") if isinstance(payload, dict) else payload
         return messages if isinstance(messages, list) else []
 
+    def turn_idle_after(self, sid, since_ms):
+        """Turn-Ende-Ereignis (type=idle) nach since_ms, oder None."""
+        for message in self.get_session_messages(sid):
+            if not isinstance(message, dict):
+                continue
+            kind = message.get("type") or message.get("role")
+            if kind != "idle":
+                continue
+            created = ((message.get("time") or {}).get("created")) or 0
+            if since_ms and (not created or created < since_ms):
+                continue
+            return message
+        return None
+
     def last_assistant_answer(self, sid, since_ms):
         """Letzte VOLLSTAENDIGE Assistant-Antwort (nach since_ms), oder None.
 
         since_ms ist der Versand-Zeitpunkt in Millisekunden; Nachrichten mit
         frueherem Zeitstempel werden ignoriert. Fehlt der Zeitstempel, wird
         die Nachricht toleriert (best-effort, kein hartes Kriterium).
+        Zwischenantworten vor Tool-Calls (finish=tool-calls) sind keine
+        Endantworten und werden uebersprungen.
         """
         best = None
         best_created = -1
@@ -614,6 +636,9 @@ class OpenCodeClient(object):
                 continue
             role = message.get("role") or message.get("type")
             if role != "assistant":
+                continue
+            finish = message.get("finish")
+            if finish and finish not in ("stop", "length", "end_turn"):
                 continue
             created = ((message.get("time") or {}).get("created")) or 0
             if since_ms and created and created < since_ms:
@@ -660,7 +685,18 @@ class OpenCodeClient(object):
         einzige Quelle, die einer Panel-Aenderung automatisch folgt - ohne
         Modellpflege in diesem Skript.
         """
-        status, payload = self.request("GET", "/api/agent/%s" % agent)
+        status = 0
+        payload = {}
+        for attempt in range(1, 4):
+            status, payload = self.request("GET", "/api/agent/%s" % agent)
+            if status == 200:
+                break
+            if status in (404, 429, 500, 502, 503, 504) and attempt < 3:
+                log("GET /api/agent/%s lieferte HTTP %s (Versuch %d/3) - "
+                    "neuer Versuch in %.1fs." % (agent, status, attempt, 0.4 * attempt))
+                time.sleep(0.4 * attempt)
+                continue
+            break
         if status != 200:
             raise DispatchError(
                 "GET /api/agent/%s lieferte HTTP %s - Tier-Modell nicht "
@@ -1318,6 +1354,12 @@ def main(argv=None):
             print("FORM=%s" % form_id)
             print("FRAGE=%s" % (form_question(payload) or "-"))
             return 5
+        if outcome == "idle":
+            emit(args, sent_sid, "idle", "sent", args.title, directory)
+            log("Turn beendet (outcome=%s), aber keine Textantwort in Session %s."
+                % ((payload or {}).get("outcome") if isinstance(payload, dict) else "-", sent_sid))
+            print("OUTCOME=%s" % ((payload or {}).get("outcome") if isinstance(payload, dict) else "-"))
+            return 2
         emit(args, sent_sid, "waiting", "sent", args.title, directory)
         log("--wait abgelaufen. Die Session %s laeuft weiter; spaeter mit "
             "--collect %s abholen." % (sent_sid, sent_sid))
