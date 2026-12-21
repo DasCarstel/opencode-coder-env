@@ -67,6 +67,30 @@ die die API nicht abdeckt (Konsole, Restore, Custom-Configs).
 - Dateien: `sftp-list`, `sftp-download`, `sftp-upload` (große Dateien: `sftp-*-file`)
 - Keine Secrets, Tokens oder private Keys im Repo
 
+## KI-Gateway (LiteLLM, seit 12/2026)
+
+**Vollständige Projektdoku: [`docs/2026-12-13-ki-gateway-migration.md`](docs/2026-12-13-ki-gateway-migration.md) — bei Fragen zur Architektur zuerst dort nachlesen.**
+
+Kernwissen (Details in der Doku):
+- Alle Chat-LLM-Services (open-webui, paperless, linkwarden, inbox-zero, opengym,
+  receipt-wrangler) laufen über `ai-gateway` (LiteLLM, Docker-LXC, Port 4000 intern).
+  Stabile Namen: `http://ai-gateway:4000/v1`, Modelle `ki-chat`/`ki-vision`.
+- **Backend-Wechsel** (OpenCode-Go ↔ Ollama): 4 Zeilen in
+  `/opt/docker-compose/_shared/ai.env` + `docker compose -f
+  /opt/docker-compose/ai-gateway/docker-compose.yml up -d` — Services nie anfassen.
+- Master-/Virtual-Keys: Doku `/root/.config/litellm-virtual-keys.json` (0600).
+  Ohne Key → 401. Read-only-DB-Zugriff für Hestia: Port 5433, Rolle `hestia_ro`.
+- **Hestia-Tab „KI-Gateway"** läuft auf dem Coder-Host (10.0.10.17:49400,
+  CI-Deploy via push), Backend `hestia/backend/gateway_health.py`.
+- **SRT-Ersatz:** `/opt/docker-compose/qwen-srt-pipeline/` (ForcedAligner auf CPU,
+  TTL 300 s) + Video-Card in stt-ui; speaches-Stack stillgelegt (Ordner bleibt als
+  Referenz bis zur Löschung).
+- **Fallen:** DB überschreibt Env (paperless/open-webui-Pattern) · nach `.env`-Änderung
+  immer Container recreaten · generic Netz-Aliase (`redis`) im geteilten `proxy`-Netz
+  können auf Fremd-Container auflösen · receipt-wrangler-DB-Spalte `key` erwartet
+  base64(AES-GCM), Klartext dort → „illegal base64 data at input byte 2" ·
+  nach Docker-Restart auf CT 100 können LXC-Bind-Mounts stale sein (Container-Restart fixt).
+
 ## Skills
 `authentik`, `authentik-integration`, `authentik-troubleshooting`,
 `docker-host-location` (Krefeld → `docker-host`),
