@@ -80,7 +80,7 @@
         "model_routes": {
           "hermes-voice": {
             "provider": "opencode-go",
-            "model": "glm-5.3"
+            "model": "longcat-2.5"
           }
         }
       }
