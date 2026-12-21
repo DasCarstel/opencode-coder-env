@@ -52,11 +52,15 @@ Optionen:
                         HERMES_PROFILE_NAME/HERMES_HOME.
   --dry-run             Nur Status zeigen, nichts aendern
   --recover-minutes N   Ad-hoc-/Healing-Fenster in Minuten (Default 30, 0 = aus)
-  --wait SECONDS        Nach PROMPT=sent bis zu SECONDS Sekunden auf die Antwort
-                        warten (Poll alle 5 s, Default 0 = aus). Exit 0: Antwort
-                        da (ANSWER-Block); Exit 4: Wartefrist abgelaufen
-                        (STATUS=waiting); Exit 5: Rueckfrage/Formular offen
-                        (FORM=/FRAGE=).
+  --wait SECONDS        Nach PROMPT=sent (oder auf einer bereits gesendeten
+                        Session) bis zu SECONDS Sekunden auf das Turn-Ende und
+                        die Antwort warten (Poll alle 5 s, Default 0 = aus).
+                        Waehrend Tool-Calls erscheinende Zwischentexte sind
+                        keine Antwort; es wird auf type=idle gewartet.
+                        Exit 0: Antwort da (ANSWER-Block); Exit 4: Wartefrist
+                        abgelaufen (STATUS=waiting); Exit 5: Rueckfrage/
+                        Formular offen (FORM=/FRAGE=); Exit 2: keine Antwort
+                        beim Send/Warten (z.B. Turn beendet ohne Text).
   --collect SID         Letzte vollstaendige Assistant-Antwort der Session SID
                         abholen (kein Versand; --dir/--title nicht noetig).
                         Exit 0: Antwort im ANSWER-Block; Exit 1: Session fehlt
@@ -605,6 +609,19 @@ class OpenCodeClient(object):
             return []
         messages = payload.get("data") if isinstance(payload, dict) else payload
         return messages if isinstance(messages, list) else []
+
+    def latest_user_created(self, sid):
+        """Zeitstempel (ms) der juengsten User-Nachricht, oder 0."""
+        for message in self.get_session_messages(sid):
+            if not isinstance(message, dict):
+                continue
+            kind = message.get("type") or message.get("role")
+            if kind != "user":
+                continue
+            created = ((message.get("time") or {}).get("created")) or 0
+            if created:
+                return created
+        return 0
 
     def turn_idle_after(self, sid, since_ms):
         """Turn-Ende-Ereignis (type=idle) nach since_ms, oder None."""
@@ -1310,32 +1327,50 @@ def main(argv=None):
                     "kein erneuter Versand." % sid)
                 already_prompted = True
         if already_prompted and not args.force_prompt:
-            emit(args, sid, status or "reused", "skipped", args.title, directory)
-            return 0
-
-        prompt_text = text
-        if args.force_prompt and already_prompted:
-            prompt_text = (
-                text
-                + "\n\n(Fortsetzung: Der vorige Auftrag wurde bereits ausgefuehrt. "
-                "Bitte nur die neue Anweisung bearbeiten.)"
+            if args.wait <= 0:
+                emit(args, sid, status or "reused", "skipped", args.title, directory)
+                return 0
+            # --wait auf einer bereits gesendeten Session: nicht sofort mit
+            # Exit 0 ohne Antwort zurueckkehren, sondern auf das Turn-Ende der
+            # laufenden Session warten. since_ms kommt aus der Registry bzw.
+            # aus der juengsten User-Nachricht (nicht aus "jetzt", sonst
+            # wuerde ein laufender Turn nie ein idle-Ereignis finden).
+            sent_sid = sid
+            sent_status = status or "reused"
+            entry_now = registry.get(key) or {}
+            since_ms = (
+                entry_now.get("prompted_at_ms")
+                or client.latest_user_created(sid)
+                or int((entry_now.get("prompted_at") or 0) * 1000)
+                or 0
             )
-        since_ms = int(time.time() * 1000)
-        try:
-            client.fire_prompt(sid, prompt_text)
-        except DispatchError as exc:
-            log("Prompt nicht gesendet: %s" % exc)
-            log("Die Session %s existiert. Erneut ausfuehren ist gefahrlos." % sid)
-            emit(args, sid, status or "reused", "failed", args.title, directory)
-            return 2
+            log("Session %s hat den Auftrag bereits - warte auf die Antwort."
+                % sid)
+        else:
+            prompt_text = text
+            if args.force_prompt and already_prompted:
+                prompt_text = (
+                    text
+                    + "\n\n(Fortsetzung: Der vorige Auftrag wurde bereits ausgefuehrt. "
+                    "Bitte nur die neue Anweisung bearbeiten.)"
+                )
+            since_ms = int(time.time() * 1000)
+            try:
+                client.fire_prompt(sid, prompt_text)
+            except DispatchError as exc:
+                log("Prompt nicht gesendet: %s" % exc)
+                log("Die Session %s existiert. Erneut ausfuehren ist gefahrlos." % sid)
+                emit(args, sid, status or "reused", "failed", args.title, directory)
+                return 2
 
-        entry = registry.setdefault(key, {})
-        entry["sid"] = sid
-        entry["prompted_at"] = int(time.time())
-        save_registry(registry)
+            entry = registry.setdefault(key, {})
+            entry["sid"] = sid
+            entry["prompted_at"] = int(time.time())
+            entry["prompted_at_ms"] = since_ms
+            save_registry(registry)
 
-        sent_sid = sid
-        sent_status = status or "reused"
+            sent_sid = sid
+            sent_status = status or "reused"
 
     # Warten auf die Antwort bewusst AUSSERHALB des Locks: die kritische
     # Sektion (Anlegen + Senden + Registry) ist abgeschlossen; eine laengere
