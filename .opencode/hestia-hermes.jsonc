@@ -24,10 +24,6 @@
   "profiles": {
     "kleve": {
       "enabled": true,
-      "primary": {
-        "provider": "opencode-go",
-        "model": "longcat-2.5"
-      },
       "fallback": [],
       "pool": {
         "followActive": true,
@@ -80,7 +76,7 @@
         "model_routes": {
           "hermes-voice": {
             "provider": "opencode-go",
-            "model": "longcat-2.5"
+            "model": "glm-5.3-flash"
           }
         }
       }
