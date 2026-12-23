@@ -24,10 +24,6 @@
   "profiles": {
     "kleve": {
       "enabled": true,
-      "primary": {
-        "provider": "opencode-go",
-        "model": "deepseek-v4.1-flash"
-      },
       "fallback": [],
       "pool": {
         "followActive": true,
@@ -80,7 +76,7 @@
         "model_routes": {
           "hermes-voice": {
             "provider": "opencode-go",
-            "model": "deepseek-v4.1-flash"
+            "model": "glm-5.3"
           }
         }
       }
