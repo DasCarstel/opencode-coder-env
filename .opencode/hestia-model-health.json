@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-24T19:14:57Z",
+  "updatedAt": "2026-12-24T20:30:19Z",
   "tiers": {
     "fast": {
       "model": "opencode-go/deepseek-v4.1-flash",
@@ -27,15 +27,13 @@
     },
     "heavy": {
       "model": "opencode-go/qwen3.8-max#xhigh",
-      "ok": false,
-      "failStreak": 1,
+      "ok": true,
+      "failStreak": 0,
+      "lastOkAt": "2026-12-24T20:30:19Z",
       "primaryModel": "opencode-go/glm-5.3",
       "primaryVariant": "high",
       "paidReason": "other",
-      "swappedAt": "2026-11-09T18:51:03Z",
-      "lastFailAt": "2026-12-24T19:14:57Z",
-      "lastFailureKind": "outage",
-      "quarantineUntil": ""
+      "swappedAt": "2026-11-09T18:51:03Z"
     }
   },
   "models": {
@@ -94,10 +92,9 @@
     },
     "opencode-go/qwen3.8-max#xhigh": {
       "model": "opencode-go/qwen3.8-max#xhigh",
-      "failStreak": 1,
+      "failStreak": 0,
       "quarantineUntil": "",
-      "lastFailAt": "2026-12-24T19:14:57Z",
-      "lastFailureKind": "outage"
+      "lastOkAt": "2026-12-24T20:30:19Z"
     },
     "opencode-go/glm-5.3#xhigh": {
       "model": "opencode-go/glm-5.3#xhigh",
